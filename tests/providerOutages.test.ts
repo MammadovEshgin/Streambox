@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import axios from "axios";
 
@@ -198,6 +198,116 @@ test("a host silent through a second opening stops costing a second pass", async
     await resolve(7101);
     assert.ok(dizibalRequests > asked);
   } finally {
+    axios.get = originalGet;
+    axios.post = originalPost;
+    reset();
+  }
+});
+
+// 2026-11-29: on dizipal2162 the player refuses instead of failing. The beacon
+// answers 403 {"ok":false} and the config POST 403 {"success":false}, for every
+// title and for the site's own page in a real browser. Every play still ran the
+// whole chain to hear it, and a stream Dizibal already had waited for it.
+const DIZIPAL_PAGE = '<div id="videoContainer" data-cfg="25fc482468dbf7b34f2a3758554c5ed0"></div>';
+
+test("Dizipal's player refusing its own beacon: two renders, then the tier is skipped", async () => {
+  reset();
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  const pageUrl = "https://dizipal2162.com/film/dune";
+  let renders = 0;
+  let searches = 0;
+  axios.get = (async (url: string) => {
+    if (url.includes("/film/dune")) {
+      renders += 1;
+      return { status: 200, headers: {}, data: DIZIPAL_PAGE };
+    }
+    if (url.endsWith("/ajax-search")) searches += 1;
+    throw notFound();
+  }) as typeof axios.get;
+  axios.post = (async (url: string) =>
+    url.endsWith("/_pb")
+      ? { status: 403, headers: {}, data: { ok: false } }
+      : { status: 403, headers: {}, data: { success: false } }) as typeof axios.post;
+  try {
+    assert.equal(await __internal.fetchDizipalStreamUrl(pageUrl), null);
+    assert.equal(renders, 2, "the second render names its session outright before the player is given up on");
+    assert.equal(__internal.isProviderSkipped("Dizipal player"), true);
+    assert.equal(__internal.isSettledOutage("Dizipal player"), true);
+
+    // The whole tier stands down: no search, no render, no second pass.
+    const result = await resolveWebPlayerUrl({ mediaType: "movie", title: "Dune", year: "2021" });
+    assert.equal(result.source, "not_found");
+    assert.equal(renders, 2);
+    assert.equal(searches, 0);
+    assert.equal(result.trace?.passes, 1);
+
+    // Retry asks again.
+    forgetProviderBackoff();
+    assert.equal(__internal.isProviderSkipped("Dizipal player"), false);
+  } finally {
+    axios.get = originalGet;
+    axios.post = originalPost;
+    reset();
+  }
+});
+
+test("a config Dizipal rejects after accepting the beacon is that title's answer, not an outage", async () => {
+  reset();
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  axios.get = (async (url: string) => {
+    if (url.includes("/film/dune")) return { status: 200, headers: {}, data: DIZIPAL_PAGE };
+    throw notFound();
+  }) as typeof axios.get;
+  axios.post = (async (url: string) =>
+    url.endsWith("/_pb")
+      ? { status: 200, headers: {}, data: { ok: true } }
+      : { status: 403, headers: {}, data: { success: false, message: "Invalid token" } }) as typeof axios.post;
+  try {
+    assert.equal(await __internal.fetchDizipalStreamUrl("https://dizipal2162.com/film/dune"), null);
+    assert.equal(await __internal.fetchDizipalStreamUrl("https://dizipal2162.com/film/dune"), null);
+    assert.equal(__internal.isProviderSkipped("Dizipal player"), false);
+  } finally {
+    axios.get = originalGet;
+    axios.post = originalPost;
+    reset();
+  }
+});
+
+// 2026-11-27/28: fourteen "Not available" answers took the full 20s with every
+// other tier finished in a second or two and Dizipal's still running.
+test("a Dizipal lookup that never finishes stops holding the answer after its own limit", async () => {
+  reset();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  axios.get = ((url: string) => {
+    if (url.includes("dizipal")) return new Promise(() => undefined);
+    return Promise.reject(notFound());
+  }) as typeof axios.get;
+  axios.post = (async () => {
+    throw notFound();
+  }) as typeof axios.post;
+  const flush = async () => {
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  try {
+    let answer: Awaited<ReturnType<typeof resolveWebPlayerUrl>> | null = null;
+    void resolveWebPlayerUrl({ mediaType: "movie", title: "Hanging Lookup 5150", year: "2031" }).then(
+      (result) => (answer = result)
+    );
+    await flush();
+    mock.timers.tick(11_999);
+    await flush();
+    assert.equal(answer, null, "still inside Dizipal's 12s");
+    mock.timers.tick(1);
+    await flush();
+    assert.notEqual(answer, null, "answered at 12s, not at the 20s ceiling");
+    assert.equal(answer!.source, "not_found");
+    assert.match(String(answer!.trace?.tiers), / dp:miss\/\d+ /);
+  } finally {
+    mock.timers.reset();
     axios.get = originalGet;
     axios.post = originalPost;
     reset();

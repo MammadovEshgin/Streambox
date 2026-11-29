@@ -49,6 +49,13 @@ export const kultfilmlerSession = createWebSession({
    * more often a bad moment on the network than a device that can never pass.
    */
   failureCooldownMs: 3 * 60_000,
+  /**
+   * A device that can never pass exists too: two viewers' sessions timed out 42
+   * times in two days (2026-11-27/28) without one success, 20s of a second
+   * WebView each, and a "Not available" that waited 14s for it. Each failure in
+   * a row doubles the rest (3, 6, 12, 24, 30 min); Retry still asks at once.
+   */
+  maxFailureCooldownMs: 30 * 60_000,
 });
 
 export const KULTFILMLER_PAGE_PROBE = kultfilmlerSession.pageProbe;

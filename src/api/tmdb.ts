@@ -3103,7 +3103,11 @@ export async function getTurkishAlternativeTitle(
     }
   }
 
-  altTitleCache.set(key, resolved);
+  // "No Turkish title" is remembered only when TMDB said so. A lookup that
+  // failed used to be cached as a no, so the title lost its Turkish-name retry
+  // on every provider until the app restarted.
+  const answered = translations.status === "fulfilled" && alternatives.status === "fulfilled";
+  if (resolved || answered) altTitleCache.set(key, resolved);
   return resolved;
 }
 

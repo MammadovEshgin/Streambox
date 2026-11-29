@@ -431,6 +431,30 @@ function noteProviderSilence(provider: string, error: unknown): void {
 }
 
 /**
+ * Open a breaker for an outage the caller recognised by what the host said,
+ * not by its silence. It is settled at once (the resolver's second pass does
+ * not ask again), and each further opening waits longer, like any outage.
+ */
+function noteProviderDown(provider: string): void {
+  const now = Date.now();
+  const previous = providerSilence.get(provider);
+  const alreadyOpen = Boolean(previous && previous.skipUntil > now);
+  const outages = (previous?.outages ?? 0) + (alreadyOpen ? 0 : 1);
+  const cooldown = Math.min(
+    PROVIDER_UNREACHABLE_COOLDOWN_MS * 2 ** Math.max(0, outages - 1),
+    PROVIDER_UNREACHABLE_MAX_COOLDOWN_MS
+  );
+  providerSilence.set(provider, {
+    strikes: PROVIDER_UNREACHABLE_STRIKES,
+    lastStrikeAt: now,
+    skipUntil: now + cooldown,
+    outages,
+    originDown: true,
+  });
+  debugLog(`[WebPlayer] ${provider} is refusing everything — skipping it for ${cooldown / 1000}s`);
+}
+
+/**
  * GET a provider URL, retrying past the Cloudflare interstitial. Rejects on a
  * non-challenge error exactly like a bare `axios.get`, so callers keep their
  * existing try/catch shape.
@@ -3306,9 +3330,16 @@ function dizipalPlayerBeaconValue(pageUrl: string): string | null {
   return `${match[1] === "film" ? "f" : "b"}:${match[2]}`;
 }
 
-async function postDizipalPlayerBeacon(baseUrl: string, pageUrl: string, cookieHeader: string | null): Promise<string | null> {
+/** `refused`: the beacon itself was turned away (403 `{"ok":false}`), whatever the title. */
+type DizipalBeaconAnswer = { cookie: string | null; refused: boolean };
+
+async function postDizipalPlayerBeacon(
+  baseUrl: string,
+  pageUrl: string,
+  cookieHeader: string | null
+): Promise<DizipalBeaconAnswer> {
   const value = dizipalPlayerBeaconValue(pageUrl);
-  if (!value) return null;
+  if (!value) return { cookie: null, refused: false };
   try {
     const response = await axios.post(`${baseUrl}/_pb`, `s=${encodeURIComponent(value)}`, {
       timeout: 5000,
@@ -3323,10 +3354,14 @@ async function postDizipalPlayerBeacon(baseUrl: string, pageUrl: string, cookieH
         ...(cookieHeader ? { Cookie: cookieHeader } : {}),
       },
     });
-    return readDizipalCookie(response.headers, "_ct");
+    const data = response.data as { ok?: unknown } | null | undefined;
+    return {
+      cookie: readDizipalCookie(response.headers, "_ct"),
+      refused: response.status === 403 && data?.ok === false,
+    };
   } catch (error: any) {
     debugLog("[WebPlayer] Dizipal player beacon failed:", error?.message ?? error);
-    return null;
+    return { cookie: null, refused: false };
   }
 }
 
@@ -3363,7 +3398,6 @@ async function postDizipalPlayerConfig(
 
   try {
     let response = await postTo(liveDizipalPlayerConfigPath);
-    noteProviderAnswered(DIZIPAL_PLAYER);
     if (response.status === 404) {
       for (const path of DIZIPAL_PLAYER_CONFIG_PATHS) {
         if (path === liveDizipalPlayerConfigPath) continue;
@@ -3375,6 +3409,9 @@ async function postDizipalPlayerConfig(
         }
       }
     }
+    // Only a config handed out says the player works: a refusal must not wipe
+    // what `fetchDizipalStreamUrl` holds against a player refusing everything.
+    if (response.data?.success) noteProviderAnswered(DIZIPAL_PLAYER);
     return response.data && typeof response.data === "object" ? response.data : null;
   } catch (error: any) {
     // The player's backend down behind its edge is an outage, not a request to
@@ -3392,6 +3429,14 @@ async function postDizipalPlayerConfig(
  * is not: on 2026-11-26, the day it moved to dizipal2161, every title's POST
  * answered Cloudflare's 520, in a real browser too. Each resolve was rendering
  * the page twice and running a second pass to hear it again.
+ *
+ * From 2026-11-27, on dizipal2162, the same endpoint refuses instead: the
+ * beacon answers 403 `{"ok":false}` and the config POST 403
+ * `{"success":false}`, for every title and for the site's own page in a real
+ * browser. A refused beacon has nothing to do with the title asked for, so two
+ * renders refused that way open this breaker too (`noteProviderDown`). Until
+ * then every play ran the whole chain to hear "no" again: a stream Dizibal
+ * already had waited out the 2.5s priority grace for it, on most plays.
  */
 const DIZIPAL_PLAYER = "Dizipal player";
 
@@ -3404,6 +3449,7 @@ async function fetchDizipalStreamUrl(pageUrl: string): Promise<DizipalStreamResu
     // page — and it names the session explicitly, for a runtime whose cookie
     // jar did not keep the first one.
     let configResp: DizipalPlayerConfigResponse | null = null;
+    let refusals = 0;
     for (let attempt = 0; attempt < 2 && !configResp?.success; attempt++) {
       const page = await fetchDizipalPlayerPage(pageUrl);
       const cfg = page ? extractDizipalCfg(page.html) : null;
@@ -3412,17 +3458,21 @@ async function fetchDizipalStreamUrl(pageUrl: string): Promise<DizipalStreamResu
       configResp = decodeDizipalCfg(cfg);
       if (!configResp) {
         const sessionCookie = attempt === 0 ? null : page.sessionCookie;
-        const beaconCookie = await postDizipalPlayerBeacon(baseUrl, pageUrl, sessionCookie);
+        const beacon = await postDizipalPlayerBeacon(baseUrl, pageUrl, sessionCookie);
         const cookieHeader =
-          attempt === 0 ? null : [sessionCookie, beaconCookie ?? page.ctCookie].filter(Boolean).join("; ") || null;
+          attempt === 0 ? null : [sessionCookie, beacon.cookie ?? page.ctCookie].filter(Boolean).join("; ") || null;
         configResp = await postDizipalPlayerConfig(baseUrl, pageUrl, cfg, cookieHeader);
         // Down behind its edge: a second render would only spend another cfg.
         if (!configResp && providerSilence.get(DIZIPAL_PLAYER)?.originDown) return null;
+        if (beacon.refused && !configResp?.success) refusals += 1;
       }
       if (!configResp?.success) {
         debugLog("[WebPlayer] Dizipal player-config rejected:", (configResp as any)?.message ?? "no answer");
       }
     }
+    // Both renders, the second naming its session outright, had the beacon
+    // itself refused: the player is turning everything away, not this title.
+    if (refusals === 2) noteProviderDown(DIZIPAL_PLAYER);
 
     const config = configResp?.config;
     if (config && !config.v) config.v = decryptDizipalEnc(configResp?.enc) ?? undefined;
@@ -3766,9 +3816,38 @@ function toDizipalWebPlayerResult(dizipalResult: DizipalResolveResult | null): W
  */
 function fetchTurkishAlternativeTitle(request: WebPlayerRequest): Promise<string | null> {
   if (!request.tmdbId) return Promise.resolve(null);
-  return getTurkishAlternativeTitle(request.tmdbId, request.mediaType)
+  const lookup = getTurkishAlternativeTitle(request.tmdbId, request.mediaType)
     .then((alt) => (alt && alt !== request.title && alt !== request.originalTitle ? alt : null))
     .catch(() => null);
+  return settleWithin(lookup, TURKISH_TITLE_WAIT_MS);
+}
+
+/**
+ * How long the tiers wait for TMDB's Turkish title, counted from the start of
+ * the resolve. TMDB answers in well under a second; when it does not (its
+ * client allows 12s per host), HDFilm and Dizipal sit on the lookup after their
+ * own miss, long enough to hold "Not available" to the 20s ceiling.
+ */
+const TURKISH_TITLE_WAIT_MS = 4_000;
+
+/**
+ * Dizipal's whole tier, like Dizibal's and Kült Filmler's: up to a dozen
+ * requests in a row have no bound of their own, and on a slow link they ran
+ * past the resolver's ceiling with every other tier long finished.
+ */
+const DIZIPAL_TIER_TIMEOUT_MS = 12_000;
+
+/** `task`'s answer, or null once `timeoutMs` has passed. Never rejects. */
+function settleWithin<T>(task: Promise<T | null>, timeoutMs: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    void task
+      .catch(() => null)
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+  });
 }
 
 /** Dizipal's stream for the request, retried under the Turkish title. */
@@ -3778,6 +3857,8 @@ async function resolveDizipalStream(
 ): Promise<WebPlayerResult | null> {
   const direct = toDizipalWebPlayerResult(await resolvePlayableDizipalUrl(request));
   if (direct) return direct;
+  // The player is down: the Turkish title would be looked up for nothing.
+  if (isProviderSkipped(DIZIPAL_PLAYER)) return null;
   const alt = await turkishTitle;
   if (!alt) return null;
   return toDizipalWebPlayerResult(
@@ -3857,7 +3938,7 @@ async function resolveWebPlayerUrlInner(request: WebPlayerRequest, trace: PassTr
     return alt ? hdfilmStream(alt) : null;
   };
 
-  const dizipalTier = () => resolveDizipalStream(request, turkishTitle);
+  const dizipalTier = () => settleWithin(resolveDizipalStream(request, turkishTitle), DIZIPAL_TIER_TIMEOUT_MS);
 
   // Dizibal serves HLS from its own player CDN (pilavyer*.top).
   const dizibalTier = async () => {

@@ -38,8 +38,9 @@ provider answered on every play. Run the queries in `docs/live-ops.md`
 | `hd:no_player` | HDFilm's page for that title has no video | Nothing: they removed it |
 | No `dizipal` plays; `dp:miss` everywhere | Dizipal moved, or its player chain changed, or it is down | "Dizipal" below |
 | No `dizibal` plays | Dizibal changed or is down | "Dizibal" below |
-| `kultfilmler_session` `challenge_timeout` / `blocked` | Cloudflare does not let that phone's WebView in | Nothing: per network |
+| `kultfilmler_session` `challenge_timeout` / `blocked` | Cloudflare does not let that phone's WebView in | Nothing: per network. The session rests longer after each failure in a row (3 → 30 min) |
 | Long `durationMs` with `passes: 2` | A provider is timing out | Find the slow tier in `tiers` |
+| `durationMs` near 20000 with a tier `pending` | That tier ran past the resolver's ceiling | Every tier but HDFilm has its own limit (Dizipal and Dizibal 12s, Kült Filmler 14s); find what the pending one waits on |
 
 "Everything got slow" and "it's in the app but says Not available" are most
 often Dizipal. "The wrong audio / lower quality plays" is most often HDFilm
@@ -266,7 +267,7 @@ jump: 2150 → 2161 on 2026-11-26.
 
 ```powershell
 # Walk the chain from the shipped floor and print where it lands.
-curl.exe -sSI https://dizipal2161.com/ | Select-String -Pattern 'location|HTTP/'
+curl.exe -sSI https://dizipal2162.com/ | Select-String -Pattern 'location|HTTP/'
 ```
 
 Before trusting a higher number, check what the old domains redirect to: the
@@ -315,6 +316,14 @@ If the browser gets an error at the same step, it is their outage. On
 the browser too. The app treats that endpoint's 5xx-at-the-edge as an outage
 of its own (`DIZIPAL_PLAYER` breaker): one render, no second pass, and the
 tier stands down until a probe succeeds.
+
+From 2026-11-27 (dizipal2162) the same outage looks different: `/_pb` answers
+403 `{"ok":false}` and `/ajax-player-config` 403 `{"success":false}`, in the
+browser too. The beacon has nothing to do with the title, so a beacon refused
+on both renders opens the same breaker. In telemetry this is `dp:miss` in a
+few milliseconds on every play but one per cooldown. When the site's own page
+plays again in a browser and the app still misses, the handshake changed:
+record it as above.
 
 History, for orientation: the endpoint has been renamed before
 (`/ajax-player-config` ↔ `/ajax/player-config`, Sept 2026;

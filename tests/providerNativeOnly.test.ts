@@ -92,5 +92,5 @@ test("the stand-in for a failed HDFilm stream also asks Dizipal under the Turkis
     source.indexOf("async function resolveWebPlayerUrlInner"),
     source.indexOf("export async function resolveNativeAlternativeToHdFilm")
   );
-  assert.match(inner, /const dizipalTier = \(\) => resolveDizipalStream\(request, turkishTitle\);/);
+  assert.match(inner, /const dizipalTier = \(\) => settleWithin\(resolveDizipalStream\(request, turkishTitle\), DIZIPAL_TIER_TIMEOUT_MS\);/);
 });

@@ -15,8 +15,9 @@ import { createWebSession } from "../src/services/webSession";
 
 type FakeHost = { scripts: string[]; reloads: number };
 
-function openSession() {
+function openSession(extra: { maxFailureCooldownMs?: number } = {}) {
   const session = createWebSession({
+    ...extra,
     eventName: "test_web",
     initialOrigin: "https://site.example",
     sessionUrl: (origin) => `${origin}/hold`,
@@ -179,6 +180,87 @@ test("a read can carry its own request headers", () => {
     pageReady();
     assert.ok(host.scripts[0].includes('headers: {"X-Requested-With":"fetch","Accept":"application/json"},'));
   } finally {
+    session.resetForTests();
+  }
+});
+
+// 2026-11-27/28: two viewers' Kült Filmler sessions timed out 42 times in two
+// days without one success, each a 20s run of a second WebView three minutes
+// after the last.
+test("challenges failed in a row rest the session longer each time, when it is told to", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { session, host, send, idOf, pageReady } = openSession({ maxFailureCooldownMs: 600_000 });
+  const unavailable = { ok: false, reason: "unavailable" };
+  const failChallenge = async () => {
+    const read = session.fetchText(URL_A);
+    assert.equal(session.isOpening(), true);
+    mock.timers.tick(12_000);
+    assert.deepEqual(await read, unavailable);
+  };
+  try {
+    await failChallenge();
+    mock.timers.tick(179_000);
+    assert.deepEqual(await session.fetchText(URL_A), unavailable, "resting for the 3 minutes");
+    mock.timers.tick(1_000);
+
+    await failChallenge();
+    mock.timers.tick(180_000);
+    assert.deepEqual(await session.fetchText(URL_A), unavailable, "the second failure in a row rests 6 minutes");
+    mock.timers.tick(180_000);
+
+    await failChallenge();
+    mock.timers.tick(599_000);
+    assert.deepEqual(await session.fetchText(URL_A), unavailable, "the third would be 12, held to the 10-minute cap");
+    mock.timers.tick(1_000);
+
+    // A challenge passed starts the count over.
+    const read = session.fetchText(URL_A);
+    pageReady();
+    const id = idOf(host.scripts.at(-1)!);
+    send({ kf: "ack", id });
+    send({ kf: "fetch", id, status: 200, challenged: false, body: "ok" });
+    assert.deepEqual(await read, { ok: true, body: "ok" });
+    session.handleProcessGone();
+    await failChallenge();
+    mock.timers.tick(180_000);
+    void session.fetchText(URL_A);
+    assert.equal(session.isOpening(), true, "back to the 3 minutes");
+  } finally {
+    mock.timers.reset();
+    session.resetForTests();
+  }
+});
+
+test("a session not told to grow its rest keeps the same one", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { session } = openSession();
+  try {
+    for (let round = 0; round < 3; round++) {
+      const read = session.fetchText(URL_A);
+      assert.equal(session.isOpening(), true, `asked again after 3 minutes (round ${round})`);
+      mock.timers.tick(12_000);
+      assert.deepEqual(await read, { ok: false, reason: "unavailable" });
+      mock.timers.tick(180_000);
+    }
+  } finally {
+    mock.timers.reset();
+    session.resetForTests();
+  }
+});
+
+test("a page that would not load does not count as a failed challenge", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { session } = openSession({ maxFailureCooldownMs: 600_000 });
+  try {
+    for (let round = 0; round < 3; round++) {
+      const read = session.fetchText(URL_A);
+      assert.equal(session.isOpening(), true, `asked again after 3 minutes (round ${round})`);
+      session.handleLoadError("net::ERR_NAME_NOT_RESOLVED");
+      assert.deepEqual(await read, { ok: false, reason: "unavailable" });
+      mock.timers.tick(180_000);
+    }
+  } finally {
+    mock.timers.reset();
     session.resetForTests();
   }
 });

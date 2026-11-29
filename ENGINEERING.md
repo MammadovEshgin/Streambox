@@ -247,6 +247,26 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   (`DIZIPAL_PLAYER`): a 520 there is an outage, not a failed request — one render instead of
   two, no second pass, and after two the whole Dizipal tier stands down for the cooldown.
   Floor 2150 → 2161; the Supabase row still says 2149 (`/set_dizipal`).
+- **Dizipal's player refuses instead (2026-11-29).** The site moved 2161 → 2162 on 11-27 (the
+  owner set the Supabase row the same day; floor 2161 → 2162) and last served a play on 11-27
+  07:19 UTC. Since then `/_pb` answers 403 `{"ok":false}` and `/ajax-player-config` 403
+  `{"success":false}` for every title, for the site's own page in a real browser too; the
+  handshake itself is unchanged. A 403 is an answer, so no breaker opened and every play ran
+  the whole chain (8 requests) to hear it: a stream Dizibal already had waited out the 2.5s
+  priority grace on most plays, and on slow links `dp` was still `pending` at the 20s
+  ceiling (14 "Not available" answers in two days). Now: a beacon refused on both renders
+  opens `DIZIPAL_PLAYER` (`noteProviderDown`: settled at once, 1 → 15 min cooldown, one probe
+  per cooldown); a config rejected after an accepted beacon is still that title's answer. The
+  Dizipal tier has its own 12s limit (`DIZIPAL_TIER_TIMEOUT_MS`), and the tiers wait at most
+  4s from the start of the resolve for TMDB's Turkish title (`TURKISH_TITLE_WAIT_MS`; the
+  TMDB client allows 12s per host). `getTurkishAlternativeTitle` no longer caches a failed
+  lookup as "no Turkish title".
+- **Kült Filmler sessions that never pass (2026-11-29).** Two viewers' sessions timed out 42
+  times in two days without one success, 20s of a second WebView each, three minutes apart.
+  `webSession` takes `maxFailureCooldownMs` (Kült Filmler: 30 min): each challenge in a row
+  that times out or is blocked doubles the rest (3, 6, 12, 24, 30 min); a ready session
+  clears the count, a page that would not load does not count, Retry still asks at once.
+  HDFilm's session keeps its flat rest.
 - **Title prefixes are whole words (2026-11-19).** `scoreMatch` took any listing that began
   with the target's letters as a prefix match, so Dizipal's retry under TMDB's Turkish title
   "Canavar" (The Beast, 2026) accepted "Canavarcıklar" and played another film. Prefix and
@@ -356,8 +376,8 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   the real site came back. **Check the old domains' redirect target before trusting a higher
   `dizipalN.com`**: the 22xx band is the clone, and 2200, 2203-2205, 2207 and 2300 are SEO
   squatters serving "güncel adres" landing pages.
-- **Dizipal** rotates its numbered domain (`dizipalN.com` → a higher `N`, currently 2161; it jumped
-  there from 2150 on 2026-11-26, and 2141 went
+- **Dizipal** rotates its numbered domain (`dizipalN.com` → a higher `N`, currently 2162; it jumped
+  from 2150 to 2161 on 2026-11-26, and 2141 went
   dark without a redirect, so a device pinned to it reached 2142 only through Supabase). Hops are
   not one per rotation; a stale base costs seconds and past ~21 hops breaks axios.
   `normaliseDizipalBaseUrl` treats the shipped base as a **floor** — bump it when Dizipal

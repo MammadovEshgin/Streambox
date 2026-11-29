@@ -214,7 +214,8 @@ Kült Filmler sessions: whether devices' hidden WebView gets past the site's Clo
 challenge (`ready`, with how long it took) or not: `challenge_timeout` after 20s, `blocked` at once
 when Cloudflare's block page ("Attention Required!") comes up instead of a challenge, or
 `load_error` at once when the WebView can't load the page (with the WebView's `error`). Each
-sets the provider aside for 3 minutes, or until the viewer presses Retry. A timeout carries what the page last reported: `loads: 0`
+sets the provider aside for 3 minutes, or until the viewer presses Retry; since 2026-11-29 each
+`challenge_timeout` or `blocked` in a row doubles that, up to 30 minutes, until a session opens. A timeout carries what the page last reported: `loads: 0`
 means the WebView never loaded anything, `visibility: hidden` that it isn't being drawn, and a
 `challengeFrame` that stayed means the challenge wants interaction. Since 2026-11-23 a `ready`
 row also carries the page's `title` and the WebView's `engine` version, and `recycled` means

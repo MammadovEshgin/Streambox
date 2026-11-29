@@ -66,6 +66,12 @@ export type WebSessionOptions = {
   idleCloseMs: number;
   /** After a challenge that could not be passed, don't try again for this long. */
   failureCooldownMs: number;
+  /**
+   * When set, each further challenge in a row that is not passed (timed out or
+   * blocked) doubles the rest, up to this. A phone whose WebView never passes
+   * was trying again every `failureCooldownMs`, for the whole budget each time.
+   */
+  maxFailureCooldownMs?: number;
 };
 
 export type WebSession = ReturnType<typeof createWebSession>;
@@ -162,6 +168,8 @@ export function createWebSession(options: WebSessionOptions) {
   let host: WebSessionHost | null = null;
   let openedAt = 0;
   let unavailableUntil = 0;
+  /** Challenges in a row that were not passed; a ready session clears it. */
+  let failedChallenges = 0;
   let nextId = 1;
   const pending = new Map<number, Pending>();
   let challengeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -325,6 +333,7 @@ export function createWebSession(options: WebSessionOptions) {
         });
       }
       phase = "ready";
+      failedChallenges = 0;
       clearChallengeTimer();
       for (const request of pending.values()) dispatch(request);
       // Warmed ahead of need: nothing to send yet, so start the idle clock.
@@ -506,7 +515,13 @@ export function createWebSession(options: WebSessionOptions) {
       },
       "warning"
     );
-    unavailableUntil = Date.now() + options.failureCooldownMs;
+    // A page that would not load is the phone's connection, not the challenge.
+    if (outcome !== "load_error") failedChallenges += 1;
+    const rest =
+      options.maxFailureCooldownMs && outcome !== "load_error"
+        ? Math.min(options.failureCooldownMs * 2 ** (failedChallenges - 1), options.maxFailureCooldownMs)
+        : options.failureCooldownMs;
+    unavailableUntil = Date.now() + rest;
     // "unavailable", not "timeout": asking again within the cooldown can't help.
     close("unavailable");
   }
@@ -554,6 +569,7 @@ export function createWebSession(options: WebSessionOptions) {
     phase = "closed";
     host = null;
     unavailableUntil = 0;
+    failedChallenges = 0;
     listeners.clear();
     origin = options.initialOrigin;
   }

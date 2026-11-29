@@ -4,6 +4,17 @@ Notable user-facing changes to StreamBox, newest first. The app updates over the
 runtime **1.2.0**; update IDs and technical detail for each release are in
 [`ENGINEERING.md`](ENGINEERING.md).
 
+## 2026-11-29
+
+- Faster starts while Dizipal's player is broken. Dizipal moved again (dizipal2162) and its
+  player now refuses every request, on Dizipal's own site too. The app was still asking it on
+  every play, which added about 2.5 seconds to videos that another source already had. It now
+  notices the refusal, skips Dizipal, and checks back by itself every few minutes.
+- "Not available" no longer takes 20 seconds when one source is slow. Dizipal's lookup and the
+  Turkish-title lookup it waits for now have their own time limits.
+- A phone that cannot open Kült Filmler stops retrying it every three minutes: each failure
+  in a row doubles the pause, up to half an hour.
+
 ## 2026-11-26
 
 - Found why HDFilm stopped playing for most people: HDFilm itself refuses some networks with a
