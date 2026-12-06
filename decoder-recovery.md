@@ -39,8 +39,8 @@ provider answered on every play. Run the queries in `docs/live-ops.md`
 | No `dizipal` plays; `dp:miss` everywhere | Dizipal moved, or its player chain changed, or it is down | "Dizipal" below |
 | No `dizibal` plays | Dizibal changed or is down | "Dizibal" below |
 | `kultfilmler_session` `challenge_timeout` / `blocked` | Cloudflare does not let that phone's WebView in | Nothing: per network. The session rests longer after each failure in a row (3 → 30 min) |
-| Long `durationMs` with `passes: 2` | A provider is timing out | Find the slow tier in `tiers` |
-| `durationMs` near 20000 with a tier `pending` | That tier ran past the resolver's ceiling | Every tier but HDFilm has its own limit (Dizipal and Dizibal 12s, Kült Filmler 14s); find what the pending one waits on |
+| Long `durationMs` with `passes: 2` | A request got no answer in a first pass shorter than 10s, so the resolve ran again | Find the slow tier in `tiers` |
+| `durationMs` near 20000 with a tier `pending` | That tier ran past the resolver's ceiling | Every tier but HDFilm has its own limit (Dizipal and Dizibal 12s, Kült Filmler 10s); find what the pending one waits on |
 
 "Everything got slow" and "it's in the app but says Not available" are most
 often Dizipal. "The wrong audio / lower quality plays" is most often HDFilm
@@ -267,7 +267,7 @@ jump: 2150 → 2161 on 2026-11-26.
 
 ```powershell
 # Walk the chain from the shipped floor and print where it lands.
-curl.exe -sSI https://dizipal2162.com/ | Select-String -Pattern 'location|HTTP/'
+curl.exe -sSI https://dizipal2164.com/ | Select-String -Pattern 'location|HTTP/'
 ```
 
 Before trusting a higher number, check what the old domains redirect to: the

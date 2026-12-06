@@ -90,8 +90,9 @@ const HARDCODED_FALLBACK: ProviderConfigMap = {
     // 2026-10-30: 2143 → 2145 (2143 redirects through 2144). 2026-11-04: 2145 → 2147. 2026-11-09: 2147 → 2148.
     // 2026-11-12: 2148 → 2149. 2026-11-19: 2149 → 2150. 2026-11-26: 2150 → 2161
     // (the site came back from its 11-21 outage eleven numbers on). 2026-11-27: 2161 → 2162.
-    baseUrl: "https://dizipal2162.com",
-    referer: "https://dizipal2162.com/",
+    // 2026-12-04: 2162 → 2164 (through 2163).
+    baseUrl: "https://dizipal2164.com",
+    referer: "https://dizipal2164.com/",
   },
   dizibal: {
     // dizibal.org (was .com until 2026-09; .com still 301s here) — Turkish

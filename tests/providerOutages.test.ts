@@ -8,6 +8,12 @@ import {
   hdfilmSession,
   isHdfilmLegallyBlocked,
 } from "../src/services/hdfilmSession";
+import {
+  __resetKultfilmlerSessionForTests,
+  attachKultfilmlerHost,
+  isKultfilmlerSessionOpening,
+  subscribeKultfilmlerSession,
+} from "../src/services/kultfilmlerSession";
 import { __internal, forgetProviderBackoff, resolveWebPlayerUrl } from "../src/services/WebPlayerService";
 
 // Read only at call time, so setting it after the imports is enough.
@@ -310,6 +316,120 @@ test("a Dizipal lookup that never finishes stops holding the answer after its ow
     mock.timers.reset();
     axios.get = originalGet;
     axios.post = originalPost;
+    reset();
+  }
+});
+
+// 2026-12-06: of 92 second passes since 11-23 one ended in a play (6.5s after a
+// short first pass); the rest were misses averaging 12.5s, up to the 20s
+// ceiling. They came after first passes spent waiting on a host that did not
+// answer, or on Kült Filmler's challenge.
+const flushTurns = async () => {
+  for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+function timedOut(): Error {
+  return Object.assign(new Error("timeout of 5000ms exceeded"), { code: "ECONNABORTED" });
+}
+
+test("a first pass that ran long is answered as it stands, not run again", async () => {
+  reset();
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  axios.get = ((url: string) => {
+    if (url.includes("dizipal")) return new Promise(() => undefined);
+    // A request that got no answer: the reason a second pass exists.
+    if (url.includes("dizibal")) return Promise.reject(timedOut());
+    return Promise.reject(notFound());
+  }) as typeof axios.get;
+  axios.post = (async () => {
+    throw notFound();
+  }) as typeof axios.post;
+  try {
+    let answer: Awaited<ReturnType<typeof resolveWebPlayerUrl>> | null = null;
+    void resolveWebPlayerUrl({ mediaType: "movie", title: "Long First Pass 6120", year: "2031" }).then(
+      (result) => (answer = result)
+    );
+    await flushTurns();
+    mock.timers.tick(12_000);
+    await flushTurns();
+    assert.notEqual(answer, null, "answered when the first pass ended at 12s; a second pass held it to 20s");
+    assert.equal(answer!.source, "not_found");
+    assert.equal(answer!.trace?.passes, 1);
+  } finally {
+    mock.timers.reset();
+    axios.get = originalGet;
+    axios.post = originalPost;
+    reset();
+  }
+});
+
+test("a short first pass in which a request got no answer is still run again", async () => {
+  reset();
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  let dizibalRequests = 0;
+  axios.get = (async (url: string) => {
+    if (url.includes("dizibal")) {
+      dizibalRequests += 1;
+      if (dizibalRequests === 1) throw timedOut();
+    }
+    throw notFound();
+  }) as typeof axios.get;
+  axios.post = (async () => {
+    throw notFound();
+  }) as typeof axios.post;
+  try {
+    const result = await resolveWebPlayerUrl({ mediaType: "movie", title: "Short First Pass 6121", year: "2031" });
+    assert.equal(result.source, "not_found");
+    assert.equal(result.trace?.passes, 2, "the viewer's second tap is taken for them");
+    assert.ok(dizibalRequests >= 2);
+  } finally {
+    axios.get = originalGet;
+    axios.post = originalPost;
+    reset();
+  }
+});
+
+test("Kült Filmler still in its challenge holds the answer 10s, and asks for no second pass", async () => {
+  reset();
+  __resetKultfilmlerSessionForTests();
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  axios.get = (async () => {
+    throw notFound();
+  }) as typeof axios.get;
+  axios.post = (async () => {
+    throw notFound();
+  }) as typeof axios.post;
+  // A mounted WebView whose page never gets past the challenge.
+  subscribeKultfilmlerSession((open) => {
+    attachKultfilmlerHost(open ? { evaluate: () => undefined, reload: () => undefined } : null);
+  });
+  try {
+    let answer: Awaited<ReturnType<typeof resolveWebPlayerUrl>> | null = null;
+    void resolveWebPlayerUrl({ mediaType: "movie", title: "Slow Challenge 6122", year: "2031" }).then(
+      (result) => (answer = result)
+    );
+    await flushTurns();
+    assert.equal(isKultfilmlerSessionOpening(), true);
+    mock.timers.tick(9_999);
+    await flushTurns();
+    assert.equal(answer, null, "every other tier has answered; Kült Filmler gets its 10s");
+    mock.timers.tick(1);
+    await flushTurns();
+    assert.notEqual(answer, null, "it used to be 14s, then a second pass to the 20s ceiling");
+    assert.equal(answer!.source, "not_found");
+    assert.equal(answer!.trace?.passes, 1);
+    assert.match(String(answer!.trace?.tiers), / kf:miss\/\d+$/);
+    assert.equal(isKultfilmlerSessionOpening(), true, "the session is left to finish for the next ask");
+  } finally {
+    mock.timers.reset();
+    axios.get = originalGet;
+    axios.post = originalPost;
+    __resetKultfilmlerSessionForTests();
     reset();
   }
 });

@@ -4,6 +4,15 @@ Notable user-facing changes to StreamBox, newest first. The app updates over the
 runtime **1.2.0**; update IDs and technical detail for each release are in
 [`ENGINEERING.md`](ENGINEERING.md).
 
+## 2026-12-06
+
+- Dizipal is playing again (its player came back on 2026-11-29) and has moved to dizipal2164,
+  which the app now starts from.
+- Shorter waits for "Not available". When a source did not answer, the app used to run the
+  whole search a second time, which took up to 20 seconds and almost never found anything. It
+  now does that only when the first search was quick, and waits 10 seconds for Kült Filmler
+  instead of 14. The slowest answers drop from 18-20 seconds to 10-12.
+
 ## 2026-11-29
 
 - Faster starts while Dizipal's player is broken. Dizipal moved again (dizipal2162) and its

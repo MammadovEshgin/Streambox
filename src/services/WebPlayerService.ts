@@ -35,7 +35,6 @@ import {
 } from "./hdfilmSession";
 import {
   fetchKultfilmlerText,
-  isKultfilmlerSessionOpening,
   liftKultfilmlerCooldown,
   setKultfilmlerOrigin,
   type KultfilmlerFetchResult,
@@ -3599,6 +3598,14 @@ export function preferResolution(a: WebPlayerResult, b: WebPlayerResult): WebPla
 const RESOLVER_ATTEMPT_TIMEOUT_MS = RESOLVER_TOTAL_TIMEOUT_MS;
 const RESOLVER_MAX_TOTAL_MS = 20_000;
 const RESOLVER_RETRY_REFRESH_TIMEOUT_MS = 3_000;
+/**
+ * A second pass runs only when the first one ended within this. A first pass
+ * that took longer spent its time on hosts that did not answer, and asking
+ * them again with what was left of the 20s only stretched "Not available":
+ * of 92 second passes (2026-11-23 to 12-06) one ended in a play, 6.5s after a
+ * short first pass, and the rest were misses averaging 12.5s.
+ */
+const RESOLVER_SECOND_PASS_WITHIN_MS = 10_000;
 
 /** The pipeline's answer, or `null` when it is still running after `timeoutMs`. */
 async function awaitResolveWithin(
@@ -3705,8 +3712,8 @@ export async function resolveWebPlayerUrl(request: WebPlayerRequest): Promise<We
   // that is really down costs one more timeout, inside the same 20s ceiling.
   const sawSkip = providerSkips !== skipsBefore;
   if (sawSkip) reopenUnsettledProviders();
+  if (Date.now() - startedAt > RESOLVER_SECOND_PASS_WITHIN_MS) return traced(first);
   const remaining = deadline - Date.now();
-  if (remaining < 3_000) return traced(first);
 
   const baseUrlsBefore = summariseProviderBaseUrls();
   await Promise.race([
@@ -3947,17 +3954,7 @@ async function resolveWebPlayerUrlInner(request: WebPlayerRequest, trace: PassTr
   };
 
   const kultfilmlerTier = () =>
-    Promise.race<WebPlayerResult | null>([
-      resolveKultfilmlerStream(request, turkishTitle),
-      new Promise<null>((resolve) =>
-        setTimeout(() => {
-          // Still passing the challenge: the title is unknown, not missing, so
-          // the resolver's second pass asks again on the opened session.
-          if (isKultfilmlerSessionOpening()) noteProviderFailure({});
-          resolve(null);
-        }, KULTFILMLER_TIER_TIMEOUT_MS)
-      ),
-    ]);
+    settleWithin(resolveKultfilmlerStream(request, turkishTitle), KULTFILMLER_TIER_TIMEOUT_MS);
 
   const result = await firstNativeByPriority(
     [
@@ -4336,11 +4333,16 @@ export async function resolveDirectWebPlayerFallback(
 
 /**
  * A session not yet warmed from a detail page pays for the challenge on top of
- * search, page and player. Past this the pass answers without Kült Filmler;
- * if the challenge is still running that counts as a transient failure, so
- * the resolver's second pass asks again.
+ * search, page and player. Past this the pass answers without Kült Filmler.
+ *
+ * It was 14s, and a challenge still running then counted as a transient
+ * failure so the second pass would ask again. In two weeks (to 2026-12-06)
+ * that second pass never once ended in a play, and every Kült Filmler play
+ * had its stream within 9.4s, while each "Not available" on a phone still in
+ * the challenge took 18-20s. The session stays open after the answer, so a
+ * viewer who asks again finds it ready.
  */
-const KULTFILMLER_TIER_TIMEOUT_MS = 14_000;
+const KULTFILMLER_TIER_TIMEOUT_MS = 10_000;
 const KULTFILMLER_PLAYER_TIMEOUT_MS = 8_000;
 /** Listings opened per search; the search is loose. */
 const KULTFILMLER_MAX_CANDIDATES = 2;

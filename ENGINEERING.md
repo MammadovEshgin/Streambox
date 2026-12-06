@@ -268,6 +268,19 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   that times out or is blocked doubles the rest (3, 6, 12, 24, 30 min); a ready session
   clears the count, a page that would not load does not count, Retry still asks at once.
   HDFilm's session keeps its flat rest.
+- **The second pass only follows a short first pass (2026-12-06).** Dizipal's player came
+  back on 2026-11-29 and the site moved 2162 → 2163 → 2164 (row set by the owner 12-04;
+  floor 2162 → 2164); all four providers served plays. What was left was slow "Not
+  available": 27 took 12s or more in a week. Of 92 second passes since 11-23, one ended in a
+  play (6.5s after a short first pass); the other 91 were misses averaging 12.5s. They
+  followed first passes that had waited out a silent host (two 6s timeouts, or the 12s
+  Dizipal limit) or Kült Filmler's challenge (the 14s tier limit, counted as transient), and
+  then asked the same hosts again with the 6-8s left. Now a second pass runs only when the
+  first ended within 10s (`RESOLVER_SECOND_PASS_WITHIN_MS`), and Kült Filmler's tier waits
+  10s (`KULTFILMLER_TIER_TIMEOUT_MS`, was 14) and no longer asks for a second pass: every
+  Kült Filmler play in two weeks had its stream within 9.4s, none came from a second pass.
+  No play since 11-23 took longer than 15s to resolve and one took longer than 12s (of 424),
+  so the 20s ceiling is now only a backstop.
 - **Title prefixes are whole words (2026-11-19).** `scoreMatch` took any listing that began
   with the target's letters as a prefix match, so Dizipal's retry under TMDB's Turkish title
   "Canavar" (The Beast, 2026) accepted "Canavarcıklar" and played another film. Prefix and
@@ -377,7 +390,7 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   the real site came back. **Check the old domains' redirect target before trusting a higher
   `dizipalN.com`**: the 22xx band is the clone, and 2200, 2203-2205, 2207 and 2300 are SEO
   squatters serving "güncel adres" landing pages.
-- **Dizipal** rotates its numbered domain (`dizipalN.com` → a higher `N`, currently 2162; it jumped
+- **Dizipal** rotates its numbered domain (`dizipalN.com` → a higher `N`, currently 2164; it jumped
   from 2150 to 2161 on 2026-11-26, and 2141 went
   dark without a redirect, so a device pinned to it reached 2142 only through Supabase). Hops are
   not one per rotation; a stale base costs seconds and past ~21 hops breaks axios.
@@ -416,7 +429,8 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   clears the record, so a provider is never skipped for saying "no". A skip is not a request
   failure, but a pass that **skipped** a provider never asked it, so its miss is not final:
   `resolveWebPlayerUrl` reopens that host and runs its second pass (`providerSkips`; since
-  2026-11-26 only for a host's first outage, see `isSettledOutage` above). Before
+  2026-11-26 only for a host's first outage, see `isSettledOutage` above, and since 2026-12-06
+  only when the first pass ended within 10s). Before
   that, two dropped HDFilm requests on one phone made every HDFilm-only title (*The Fall*,
   2026-10-24: ten episodes in a row) "Not available" in about a second until the cooldown ended
   or the app was killed — "clearing the cache" fixed it only by restarting the app. Retry on the
@@ -464,7 +478,7 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   past), so the challenge is usually done before Watch. The session closes 3 min after its last
   use; a reopened WebView keeps its clearance cookie and is ready in ~1s. A challenge not passed
   in 20s puts the provider aside for 3 min (no second resolver pass for it; Retry lifts it); one still running when the tier's
-  14s budget ends counts as transient, so the second pass asks again; a lapsed clearance
+  10s budget ends (14s until 2026-12-06) is answered without Kült Filmler, and the session is left to finish for the next ask; a lapsed clearance
   mid-session reloads and retries once. Worker egress is challenged too (checked with
   `wrangler dev --remote`), so a server-side proxy is no way round it. Telemetry:
   `kultfilmler_session` (`outcome: ready|challenge_timeout|blocked|load_error|recycled`, `ms`, `loads`,

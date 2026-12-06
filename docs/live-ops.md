@@ -252,7 +252,8 @@ from film and series detail pages). The events, and how to read them:
   the step it stopped at: `legal` (the 451 block; not asked further for 30 minutes),
   `no_match` (search), `no_episode`, `no_page` (the page could not be read), `no_player`
   (the page has no video: HDFilm removed it or has not added one) and `no_stream` (the player
-  page or the decoder). `passes` is 2 when the resolve ran a second time.
+  page or the decoder). `passes` is 2 when the resolve ran a second time (a request got no answer, or the breaker
+  skipped a host, in a first pass that ended within 10s).
 - `player_resolve` `hdReads` lists the HDFilm reads that did not simply succeed, as
   `step:via:outcome`. `step` is `search`, `page`, `rplayer` or `embed`; `via` is `native` or
   `web` (the session); the outcome is an HTTP status, `cf` (Cloudflare's challenge), `app` or
