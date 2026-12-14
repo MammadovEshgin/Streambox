@@ -20,7 +20,9 @@ import { __internal, resolveWebPlayerUrl } from "../src/services/WebPlayerServic
 const BASE = "https://www.hdfilmcehennemi.nl";
 const FILM = `${BASE}/verity-2026/`;
 const OTHER_FILM = `${BASE}/the-dog-stars-2026/`;
-const PAGE_HTML = '<html><button class="alternative-link" data-video="1">Rapidrame</button></html>';
+// A page with a player but no source button to press: these tests are about
+// reading the page, and a button would be asked for its player (`/video/{id}/`).
+const PAGE_HTML = '<html><nav class="alternative-links" data-lang="dual">Rapidrame</nav></html>';
 const APP_BLOCK = "<title>Uygulama desteklenmiyor | HD Film Cehennemi</title>";
 const STREAM = "https://s230.rapidrame.com/hls2/01/00028/abc123def456_,l,n,.urlset/master.m3u8?t=tok&s=1795000000&e=14400";
 const PLAYER_HTML = `<html><script>var configs = { sources: [{file:"${STREAM}"}] };</script></html>`;

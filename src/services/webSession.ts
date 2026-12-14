@@ -30,7 +30,8 @@ export type WebSessionHost = {
 };
 
 export type WebSessionFetchResult =
-  | { ok: true; body: string }
+  /** `url`: where the answer came from, after any redirect the page's fetch followed. */
+  | { ok: true; body: string; url?: string }
   /**
    * `unavailable`: the session could not be opened recently, so nothing was
    * asked (not a failure of this request). `timeout`: no answer in time, which
@@ -151,7 +152,7 @@ function fetchScript(
     signal: controller ? controller.signal : undefined })
     .then(function (response) {
       return response.text().then(function (body) {
-        done({ kf: "fetch", id: ${id}, status: response.status,
+        done({ kf: "fetch", id: ${id}, status: response.status, url: String(response.url || ""),
           challenged: response.headers.get("cf-mitigated") === "challenge",
           body: response.ok ? body : body.slice(0, ${ERROR_BODY_LIMIT}) });
       });
@@ -292,6 +293,7 @@ export function createWebSession(options: WebSessionOptions) {
       status?: unknown;
       challenged?: unknown;
       body?: unknown;
+      url?: unknown;
       title?: unknown;
       visibility?: unknown;
       challengeFrame?: unknown;
@@ -365,7 +367,8 @@ export function createWebSession(options: WebSessionOptions) {
     }
 
     if (status >= 200 && status < 300 && typeof message.body === "string") {
-      settle(request.id, { ok: true, body: message.body });
+      const servedFrom = typeof message.url === "string" && isSameOrigin(message.url) ? message.url : undefined;
+      settle(request.id, servedFrom ? { ok: true, body: message.body, url: servedFrom } : { ok: true, body: message.body });
     } else if (status === 0) {
       settle(request.id, { ok: false, reason: "timeout" });
     } else {

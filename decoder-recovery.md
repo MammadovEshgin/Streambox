@@ -32,7 +32,7 @@ provider answered on every play. Run the queries in `docs/live-ops.md`
 | What the last day shows | Meaning | What to do |
 | --- | --- | --- |
 | `hd:legal` in `tiers`; `hdfilm_session` `blocked` titled "451 - Yasal Nedenlerle Erisime Kapali" | HDFilm refuses that viewer's network on every request | Nothing in the app can pass it. Not a fault. |
-| `hd:no_stream` for viewers who had `hd:hit` before | HDFilm's player page or decoder changed | "HDFilm decoder" below |
+| `hd:no_stream` for viewers who had `hd:hit` before | HDFilm's player page or decoder changed, or the page hands out its player differently (2026-12-07: no failed read in `hdReads` at all) | "HDFilm decoder" below; capture first and see which step has nothing to read |
 | `hd:no_page`, `page:web:timeout`, `recycled` rows | The hidden WebView session cannot read pages | `ENGINEERING.md` §4, the session notes |
 | `hd:no_match` for titles HDFilm lists | Search or title matching | Search by hand (see "Failure modes") |
 | `hd:no_player` | HDFilm's page for that title has no video | Nothing: they removed it |
@@ -66,9 +66,18 @@ curl, axios and `npm run check:hdfilm` all get a challenge or a block page
    title is HDFilm's own 404 page ("404 Hata … Hdfilmcehennemi"), not "Just a
    moment…". This is the page the app's hidden session holds.
 2. From that page, `fetch(url, { credentials: "same-origin" })` the film (or
-   episode) page, read its `rapidrame_id` (in the `.mobi` iframe's `data-src`),
-   then fetch `/rplayer/{rapidrame_id}/`.
-3. Save both bodies to files under `scripts/` (`browser_evaluate` with
+   episode) page. Since 2026-12-07 it does not name its player: read the
+   `data-video` id of its visible "Rapidrame" button (skip the one marked
+   `aria-hidden="true" inert`), fetch `/video/{id}/` with the header
+   `X-Requested-With: fetch`, take the `…/__hdc/r/{hex}/` address from the
+   answer's `data.html`, and fetch that: it redirects to
+   `/rplayer/{rapidrame_id}/?sg=…`, the player page. Keep the fetch's final
+   `response.url` with the body. (A `/__hdc/c/…` address redirects to another
+   origin and the fetch fails; that is expected.)
+   If the page shape has changed again, load the film page itself in the
+   browser, press play, and list the requests it makes: that is how the
+   `/video/` and `/__hdc/` steps were found.
+3. Save the bodies to files under `scripts/` (`browser_evaluate` with
    `filename`; it saves a string result JSON-encoded, so `JSON.parse` it).
 4. **Capture at least twice.** The decoder's shape changes on every request.
 
@@ -92,12 +101,14 @@ Write a temporary script under `scripts/` (delete it afterwards) that:
   where `host.evaluate(script)` reads the URL (`fetch\("([^"]+)"`) and the id
   (`id: (\d+)`) from the script and answers with
   `hdfilmSession.handleMessage(JSON.stringify({ kf: "fetch", id, status: 200, challenged: false, body }))`
-  from the captures, and sends `{ kf: "page", ready: true }` once when opened;
+  from the captures (the page, the `/video/{id}/` JSON, and for the gate
+  address the player body with `url:` set to the captured final URL), and
+  sends `{ kf: "page", ready: true }` once when opened;
 - calls `resolveWebPlayerUrl({ mediaType, title, originalTitle, tmdbId, year, castNames })`
   and prints `result.source`, `result.streamUrl` and `result.trace`.
 
-A healthy run reads the film page and the rplayer page from the captures and
-ends with `source=direct` and `tiers` starting `hd:hit`. `hd:no_stream` with
+A healthy run reads the film page, `/video/{id}/` and the gate address from
+the captures and ends with `source=direct` and `tiers` starting `hd:hit`. `hd:no_stream` with
 the captures served means the extraction or the interpreter needs work.
 
 ### 3. Fix
@@ -267,7 +278,7 @@ jump: 2150 → 2161 on 2026-11-26.
 
 ```powershell
 # Walk the chain from the shipped floor and print where it lands.
-curl.exe -sSI https://dizipal2164.com/ | Select-String -Pattern 'location|HTTP/'
+curl.exe -sSI https://dizipal2165.com/ | Select-String -Pattern 'location|HTTP/'
 ```
 
 Before trusting a higher number, check what the old domains redirect to: the
@@ -324,6 +335,13 @@ on both renders opens the same breaker. In telemetry this is `dp:miss` in a
 few milliseconds on every play but one per cooldown. When the site's own page
 plays again in a browser and the app still misses, the handshake changed:
 record it as above.
+
+Slow rather than broken (2026-12-14, dizipal2165): the `cfg` from the
+doubled-slash page is 432 characters and its `/ajax-player-config` answer
+takes about 3.3s; a browser on the plain path gets a 56-character one answered
+in 0.3s. A plain request to the plain path gets no `data-cfg`. That difference
+is their browser check, not something to work around: Dizipal plays simply
+take 5-7s to start.
 
 History, for orientation: the endpoint has been renamed before
 (`/ajax-player-config` ↔ `/ajax/player-config`, Sept 2026;

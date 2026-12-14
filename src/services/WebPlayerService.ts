@@ -515,7 +515,9 @@ async function providerGet<T = string>(
  */
 async function hdFilmGet<T = string>(
   url: string,
-  config: Parameters<typeof axios.get>[1]
+  config: Parameters<typeof axios.get>[1],
+  /** Headers the session's own fetch must carry too (the site's AJAX endpoints check them). */
+  sessionHeaders?: Record<string, string>
 ): Promise<import("axios").AxiosResponse<T>> {
   hdfilmSession.setOrigin(getHdfilmBaseUrl());
   const onHdfilmOrigin = isHdfilmOriginUrl(url);
@@ -533,7 +535,7 @@ async function hdFilmGet<T = string>(
   const sessionFirst = hdfilmSession.isReady() || hdfilmSession.isOpening() || isHdfilmGateUp();
   let sessionMiss: "timeout" | "unavailable" | null = null;
   if (sessionFirst) {
-    const viaSession = await readHdFilmPageInSession<T>(url);
+    const viaSession = await readHdFilmPageInSession<T>(url, sessionHeaders);
     if (viaSession.response) return viaSession.response;
     // The site answered a real browser with an error page: a native request
     // gets no further, and three more 403s only spend the viewer's time.
@@ -567,7 +569,7 @@ async function hdFilmGet<T = string>(
   noteHdfilmChallenge();
   noteHdfilmRead(url, "native", isCloudflareChallengeResponse(gateError) ? "cf" : "app");
   if (!sessionFirst) {
-    const viaSession = await readHdFilmPageInSession<T>(url);
+    const viaSession = await readHdFilmPageInSession<T>(url, sessionHeaders);
     if (viaSession.response) return viaSession.response;
     if (viaSession.error) throw viaSession.error;
     sessionMiss = viaSession.miss ?? null;
@@ -643,6 +645,8 @@ let hdfilmReadNotes: Array<{ at: number; note: string }> = [];
 function hdfilmReadKind(url: string): string {
   if (url.includes("/search/")) return "search";
   if (url.includes("/rplayer/")) return "rplayer";
+  if (url.includes("/__hdc/")) return "gate";
+  if (/\/video\/\d+\/?$/.test(url)) return "video";
   if (!isHdfilmSessionPath(url)) return "embed";
   return "page";
 }
@@ -693,8 +697,16 @@ type HdfilmSessionRead<T> =
   | { response?: undefined; error: unknown; miss?: undefined }
   | { response?: undefined; error?: undefined; miss: "timeout" | "unavailable" };
 
-function asHdfilmSessionResponse<T>(url: string, body: string): import("axios").AxiosResponse<T> {
-  return { data: body as T, status: 200, statusText: "OK", headers: {}, config: { url } } as import("axios").AxiosResponse<T>;
+function asHdfilmSessionResponse<T>(url: string, body: string, servedFrom?: string): import("axios").AxiosResponse<T> {
+  return {
+    data: body as T,
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config: { url },
+    // Where the page came from after a redirect, the way axios reports it.
+    request: servedFrom ? { responseURL: servedFrom } : undefined,
+  } as import("axios").AxiosResponse<T>;
 }
 
 async function readHdFilmPageInSession<T>(
@@ -713,7 +725,7 @@ async function readHdFilmPageInSession<T>(
     if (result.ok) noteHdfilmRead(url, "web", "ok-xrw");
   }
 
-  if (result.ok) return { response: asHdfilmSessionResponse<T>(url, result.body) };
+  if (result.ok) return { response: asHdfilmSessionResponse<T>(url, result.body, result.url) };
 
   if (result.reason === "http" && result.status) {
     noteHdfilmRead(url, "web", `${result.status}${isHdfilmAppBlockBody(result.body) ? "app" : ""}`);
@@ -1494,7 +1506,7 @@ async function checkVideoAvailability(pageUrl: string): Promise<VideoCheck> {
     // resolveHdFilmNativeFallback returns null cleanly when nothing decodes, so
     // pages with no real native stream still fall through to the WebView path.
     const hasExtractableEmbed = extractHdFilmEmbedUrl(html, pageUrl) !== null;
-    const nativeFallback = (hasRapidrame || hasExtractableEmbed)
+    const nativeFallback = (hasRapidrame || hasExtractableEmbed || readHdFilmSourceButtons(html).length > 0)
       ? await getCachedHdFilmNativeFallback(pageUrl, html)
       : null;
 
@@ -2765,9 +2777,87 @@ function embedPageUrl(response: unknown, requestedUrl: string): string {
   return typeof finalUrl === "string" && /^https?:\/\//i.test(finalUrl) ? finalUrl : requestedUrl;
 }
 
+/**
+ * Since 2026-12-07 a film or episode page no longer names its player: the
+ * iframe is `<iframe data-v="155144" data-src="about:blank">` and the sources
+ * are buttons,
+ *
+ *   <button class="alternative-link" data-active="1" data-video="155144"> Close </button>
+ *   <button class="alternative-link" data-video="122909"> Rapidrame </button>
+ *   <button class="alternative-link n849ot" data-video="969727" aria-hidden="true" tabindex="-1" inert> Close </button>
+ *
+ * the last one a hidden decoy no viewer can press. The page's script asks
+ * `GET /video/{id}/` (403 without `X-Requested-With: fetch`) and gets
+ * `{"success":true,"data":{"html":"<iframe class=\"rapidrame\" data-src=\"…/__hdc/r/{hex}/\">"}}`.
+ * That address answers 302: `/__hdc/r/…` to `/rplayer/{rapidrame_id}/?sg=…` on
+ * the same origin, the page the decoder reads; `/__hdc/c/…` ("Close") to the
+ * .mobi embed, another origin, which the session's fetch cannot follow and
+ * which turns the app away in any case. Every play answered `hd:no_stream`
+ * for a week, for the viewers HDFilm accepts, until this was read.
+ */
+type HdFilmSourceButton = { videoId: string; label: string };
+
+/** The page's source buttons a viewer could press, Rapidrame ones first. */
+function readHdFilmSourceButtons(pageHtml: string): HdFilmSourceButton[] {
+  const buttons: HdFilmSourceButton[] = [];
+  for (const match of pageHtml.matchAll(/<button\b([^>]*\balternative-link\b[^>]*)>([\s\S]*?)<\/button>/gi)) {
+    const attributes = match[1];
+    const videoId = attributes.match(/\bdata-video=["'](\d{1,12})["']/i)?.[1];
+    if (!videoId) continue;
+    if (/\baria-hidden=["']true["']|\binert\b|\bhidden\b|\btabindex=["']-1["']/i.test(attributes)) continue;
+    if (buttons.some((button) => button.videoId === videoId)) continue;
+    buttons.push({ videoId, label: match[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() });
+  }
+  const isRapidrame = (button: HdFilmSourceButton) => /rapid/i.test(button.label);
+  return [...buttons.filter(isRapidrame), ...buttons.filter((button) => !isRapidrame(button))];
+}
+
+/** Sources asked per page: the Rapidrame one, and one more when the page has none by that name. */
+const HDFILM_SOURCE_BUTTON_LIMIT = 2;
+
+/** The player address `/video/{id}/` hands out for one source button. */
+async function fetchHdFilmSourceEmbedUrl(videoId: string, pageUrl: string): Promise<string | null> {
+  const url = `${getHdfilmBaseUrl()}/video/${videoId}/`;
+  const headers = { "X-Requested-With": "fetch", Accept: "application/json" };
+  try {
+    const response = await hdFilmGet<unknown>(
+      url,
+      { timeout: 6000, headers: { ...headers, "User-Agent": UA, Referer: pageUrl } },
+      headers
+    );
+    // The session hands the body back as text; axios has parsed it already.
+    const payload = typeof response.data === "string" ? JSON.parse(response.data) : response.data;
+    const html = (payload as { data?: { html?: unknown } } | null)?.data?.html;
+    if (typeof html !== "string") return null;
+    const source = html.match(/<iframe[^>]+\bdata-src=["']([^"']+)["']/i)?.[1] ?? html.match(/<iframe[^>]+\bsrc=["']([^"']+)["']/i)?.[1];
+    return source ? toAbsoluteUrl(pageUrl, source) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `/__hdc/r/{hex}/`: the redirect to the same-origin `/rplayer/` page. */
+function isHdFilmRplayerGateUrl(url: string): boolean {
+  return isHdfilmOriginUrl(url) && /\/__hdc\/r\/[0-9a-f]+\/?$/i.test(new URL(url).pathname);
+}
+
+async function resolveHdFilmSourceButtonStream(pageUrl: string, pageHtml: string): Promise<DizipalStreamInfo | null> {
+  for (const button of readHdFilmSourceButtons(pageHtml).slice(0, HDFILM_SOURCE_BUTTON_LIMIT)) {
+    const embedUrl = await fetchHdFilmSourceEmbedUrl(button.videoId, pageUrl);
+    if (!embedUrl) continue;
+    // The older answer, should it return: the embed itself, or the .mobi one
+    // that names the rapidrame id of the same-origin player.
+    const playerUrl = isHdFilmRplayerGateUrl(embedUrl) || /\/rplayer\//i.test(embedUrl) ? embedUrl : hdFilmRplayerUrl(embedUrl);
+    if (!playerUrl) continue;
+    const stream = await resolveHdFilmEmbedStream(playerUrl, pageUrl);
+    if (stream?.streamUrl) return stream;
+  }
+  return null;
+}
+
 async function resolveHdFilmNativeFallback(pageUrl: string, pageHtml: string): Promise<DizipalStreamInfo | null> {
   const embedUrl = extractHdFilmEmbedUrl(pageHtml, pageUrl);
-  if (!embedUrl) return null;
+  if (!embedUrl) return resolveHdFilmSourceButtonStream(pageUrl, pageHtml);
 
   // The same video's second source: HDFilm's own /rplayer/{rapidrame_id}/,
   // served from the main domain. hdfilmcehennemi.mobi answers 429 to an address
@@ -2812,18 +2902,22 @@ async function resolveHdFilmEmbedStream(embedUrl: string, pageUrl: string): Prom
       }
     });
 
-    const streamUrl = extractRapidrameStreamUrl(response.data, embedPageUrl(response, embedUrl));
+    const servedFrom = embedPageUrl(response, embedUrl);
+    const streamUrl = extractRapidrameStreamUrl(response.data, servedFrom);
     if (!streamUrl) return null;
+    // A gate address is a one-off redirect; the player it led to is the page
+    // the stream belongs to (`/rplayer/{id}/`, without its `?sg=` token).
+    const playerUrl = isHdFilmRplayerGateUrl(embedUrl) && servedFrom !== embedUrl ? servedFrom.split("?")[0] : embedUrl;
     const preferNative = isRapidrameNativeSafeStream(streamUrl)
       ? true
-      : await shouldPreferNativeForRapidrameStream(streamUrl, embedUrl);
+      : await shouldPreferNativeForRapidrameStream(streamUrl, playerUrl);
 
     return {
       streamUrl,
       streamType: "m3u8",
       poster: "",
-      referer: embedUrl,
-      subtitles: extractRapidrameSubtitles(response.data, embedUrl),
+      referer: playerUrl,
+      subtitles: extractRapidrameSubtitles(response.data, playerUrl),
       preferNative
     };
   } catch (error) {
@@ -4618,6 +4712,7 @@ export const __internal = {
   checkVideoAvailability,
   fetchHdFilmSearch,
   resolveHdFilmNativeFallback,
+  readHdFilmSourceButtons,
   decodeDizipalCfg,
   decryptDizipalEnc,
   decodeRapidrameByInterpretingDcBody,

@@ -4,6 +4,14 @@ Notable user-facing changes to StreamBox, newest first. The app updates over the
 runtime **1.2.0**; update IDs and technical detail for each release are in
 [`ENGINEERING.md`](ENGINEERING.md).
 
+## 2026-12-14
+
+- HDFilm plays again. On 2026-12-07 HDFilm changed how its pages hand out the video player,
+  and the app found no player on any film or episode, so nothing played from HDFilm for a
+  week, even on networks HDFilm accepts. The app now follows the new steps. (Networks HDFilm
+  blocks for legal reasons are still blocked; that is HDFilm's own block.)
+- Dizipal moved to dizipal2165, which the app now starts from.
+
 ## 2026-12-06
 
 - Dizipal is playing again (its player came back on 2026-11-29) and has moved to dizipal2164,

@@ -25,7 +25,9 @@ import { __internal } from "../src/services/WebPlayerService";
 const BASE = "https://www.hdfilmcehennemi.nl";
 const EPISODE = `${BASE}/dizi/the-institute-1/sezon-1/bolum-4/`;
 const FILM = `${BASE}/verity-2026/`;
-const EPISODE_HTML = '<html><button class="alternative-link" data-video="1">Türkçe</button></html>';
+// A page with a player but no source button to press: these tests are about
+// reading the page, and a button would be asked for its player (`/video/{id}/`).
+const EPISODE_HTML = '<html><nav class="alternative-links" data-lang="tr">Türkçe</nav></html>';
 
 type FakeHost = { scripts: string[] };
 

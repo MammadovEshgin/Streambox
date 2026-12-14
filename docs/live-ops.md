@@ -255,7 +255,8 @@ from film and series detail pages). The events, and how to read them:
   page or the decoder). `passes` is 2 when the resolve ran a second time (a request got no answer, or the breaker
   skipped a host, in a first pass that ended within 10s).
 - `player_resolve` `hdReads` lists the HDFilm reads that did not simply succeed, as
-  `step:via:outcome`. `step` is `search`, `page`, `rplayer` or `embed`; `via` is `native` or
+  `step:via:outcome`. `step` is `search`, `page`, `video` (a source button's `/video/{id}/`, since 2026-12-14),
+  `gate` (the `/__hdc/` redirect to the player), `rplayer` or `embed`; `via` is `native` or
   `web` (the session); the outcome is an HTTP status, `cf` (Cloudflare's challenge), `app` or
   `403app` (HDFilm's app-block page), `timeout`, `unavailable` (the session is resting after
   a failed challenge), `skipped` (the breaker) or `ok-xrw`. `page:native:cf` and

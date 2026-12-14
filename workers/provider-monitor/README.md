@@ -149,9 +149,9 @@ The bot supports three admin-only commands:
 
 ```text
 /status
-/set_dizipal https://dizipal2164.com
+/set_dizipal https://dizipal2165.com
 /set_dizibal https://dizibal.org
-/set_dizipal https://dizipal2164.com force
+/set_dizipal https://dizipal2165.com force
 ```
 
 `/status` re-runs every check and reports rotations and scraper-shape changes. A `/set_` command

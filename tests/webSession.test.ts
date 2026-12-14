@@ -264,3 +264,32 @@ test("a page that would not load does not count as a failed challenge", async ()
     session.resetForTests();
   }
 });
+
+// 2026-12-14: HDFilm's player sits behind a redirect (/__hdc/… → /rplayer/{id}/),
+// and the page it lands on is the one the stream belongs to.
+test("a read says where its answer came from after a redirect, on the session's own origin only", async () => {
+  const { session, host, send, idOf, pageReady } = openSession();
+  try {
+    const followed = session.fetchText("https://site.example/gate/abc/");
+    pageReady();
+    let id = idOf(host.scripts.at(-1)!);
+    assert.ok(host.scripts.at(-1)!.includes("url: String(response.url"), "the page reports the fetch's final URL");
+    send({ kf: "ack", id });
+    send({ kf: "fetch", id, status: 200, challenged: false, body: "player", url: "https://site.example/player/7/?t=1" });
+    assert.deepEqual(await followed, { ok: true, body: "player", url: "https://site.example/player/7/?t=1" });
+
+    const elsewhere = session.fetchText(URL_A);
+    id = idOf(host.scripts.at(-1)!);
+    send({ kf: "ack", id });
+    send({ kf: "fetch", id, status: 200, challenged: false, body: "a", url: "https://other.example/a" });
+    assert.deepEqual(await elsewhere, { ok: true, body: "a" }, "an address on another origin is not passed on");
+
+    const silent = session.fetchText(URL_A);
+    id = idOf(host.scripts.at(-1)!);
+    send({ kf: "ack", id });
+    send({ kf: "fetch", id, status: 200, challenged: false, body: "a" });
+    assert.deepEqual(await silent, { ok: true, body: "a" });
+  } finally {
+    session.resetForTests();
+  }
+});

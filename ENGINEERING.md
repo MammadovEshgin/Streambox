@@ -169,6 +169,9 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
      a hidden WebView session (`hdfilmSession`) that fetches same-origin.
   3. *The stream URL is obfuscated*, and the obfuscation rotates. `rapidrameScript.ts`
      interprets the live decoder; follow `decoder-recovery.md`.
+  4. *The page does not name its player* (since 2026-12-07). Its source buttons are asked
+     for it: `/video/{id}/`, then the `/__hdc/r/…` redirect to `/rplayer/{id}/` (dated note
+     below).
 
   Nothing outside a phone can check HDFilm. The Worker monitor and CI are datacenter IPs
   (403), and since 2026-11-19 `npm run check:hdfilm` cannot read a gated page even from the
@@ -176,6 +179,31 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   `hdReads`), `hdfilm_session` and `hdfilm_legal_block`, with queries in `docs/live-ops.md`.
   A change is verified by capturing pages in a real browser and replaying them through the
   resolver (`decoder-recovery.md`).
+- **HDFilm's pages stopped naming their player (2026-12-07, fixed 12-14).** Every film and
+  episode page now carries `<iframe data-v="…" data-src="about:blank">` and source buttons
+  (`button.alternative-link[data-video]`: "Close", "Rapidrame", and a hidden decoy with
+  `aria-hidden="true" inert` that no viewer can press). The page's script asks
+  `GET /video/{id}/` (403 without `X-Requested-With: fetch`) for
+  `{"data":{"html":"<iframe data-src=\"…/__hdc/r/{hex}/\">"}}`, and that address answers 302:
+  `/__hdc/r/…` to `/rplayer/{rapidrame_id}/?sg=…` on the same origin, `/__hdc/c/…` ("Close")
+  to the .mobi embed on another origin. The app found no embed in the page, so every play for
+  the viewers HDFilm accepts answered `hd:no_stream` for a week (0 HDFilm plays 12-07 →
+  12-14, against 8-12 a day before) with no failed read in `hdReads`. The decoder itself
+  had not changed. Now `resolveHdFilmNativeFallback` falls back to the buttons
+  (`readHdFilmSourceButtons`: decoys skipped, Rapidrame first, at most two asked), reads
+  `/video/{id}/` and the `r` gate through the session, and decodes the page the redirect
+  lands on. The session's fetch reports its final URL (`WebSessionFetchResult.url`), so the
+  stream's referer and subtitle base are `/rplayer/{id}/` as before. A `c` gate is not
+  followed: the session's fetch cannot cross origins, and .mobi turns the app away anyway.
+  One request more per HDFilm play than before. `hdReads` names the new steps `video` and
+  `gate`. Verified by replaying two captures (a film, an episode) through the resolver,
+  both ending in a playlist that answered 200; not verified on a phone.
+- **Dizipal's player answer is slow for the app (2026-12-14).** On dizipal2165 (since 12-07;
+  floor 2164 → 2165) `/ajax-player-config` takes about 3.3s for the `cfg` the doubled-slash
+  page hands out (432 characters), against 0.3s for the 56-character one a browser gets on
+  the plain path. Asked plainly, the plain path now answers 200 with no `data-cfg` at all,
+  so the doubled slash is the only door, and it is the slow one. Dizipal plays take 5-7s
+  to start. The app is left as it is: the fast path is behind a browser check.
 - **HDFilm's decoder keys off the embed page's own hostname (2026-10-22).** The key string
   gains `self.location.hostname` (also spelt `location['hostna'+'me']`, `window.location…`,
   `document.location…` or bare `location…`, varying per request), and the parts are split on a
@@ -391,7 +419,7 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   the real site came back. **Check the old domains' redirect target before trusting a higher
   `dizipalN.com`**: the 22xx band is the clone, and 2200, 2203-2205, 2207 and 2300 are SEO
   squatters serving "güncel adres" landing pages.
-- **Dizipal** rotates its numbered domain (`dizipalN.com` → a higher `N`, currently 2164; it jumped
+- **Dizipal** rotates its numbered domain (`dizipalN.com` → a higher `N`, currently 2165; it jumped
   from 2150 to 2161 on 2026-11-26, and 2141 went
   dark without a redirect, so a device pinned to it reached 2142 only through Supabase). Hops are
   not one per rotation; a stale base costs seconds and past ~21 hops breaks axios.
