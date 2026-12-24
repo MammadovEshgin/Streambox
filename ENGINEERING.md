@@ -93,11 +93,11 @@ Deploys happen **only when the owner approves them**. Typical sequence:
      Slugs match the directory names under `supabase/functions/`.
    - Database: `npx supabase db push` after `--dry-run` (see `docs/DATABASE.md`).
 
-### Current deployed state (2026-12-14)
+### Current deployed state (2026-12-24)
 
 | Piece | Version |
 |-------|---------|
-| App OTA (runtime 1.2.0, `preview`) | `v1.2.0` @ `34623a4` → group `24caaaa9-92df-438e-847b-665985d3c0b4` |
+| App OTA (runtime 1.2.0, `preview`) | `v1.2.0` @ `0057436` → group `9a628e77-e604-4cd0-854d-83d6485636ec` |
 | `streambox-tmdb-proxy` | `9bb542c0` (also on `tmdb.streamboxapp.stream`; 24h edge TTL for film records; `/t/p/…` image proxy, 30-day edge TTL) |
 | `streambox-provider-monitor` | `338e4a0f` (hourly cron; classic Dizipal checks, hex `data-cfg` + `/_pb` beacon + player-config POST that must yield an embed URL, decrypting `enc`) |
 | `provider_configs` | rows `hdfilm`, `dizipal`, `dizibal`, `kultfilmler` (added 2026-10-23, priority 3) |
@@ -111,6 +111,7 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
 
 | Date | Commit | Update group | Summary |
 |------|--------|--------------|---------|
+| 2026-12-24 | `0057436` | `9a628e77-e604-4cd0-854d-83d6485636ec` | HDFilm moved `.nl` → `.is` (~12-18): a page off the session's origin is never ready (the blank page after the refused redirect was), `onSiteMoved` follows the move and records it, fallback `.is`; Dizipal's player-config gets 9s and is not re-rendered when unanswered (`dp:miss/12012` for titles it has), and its tier is not waited for while its last answer took longer than the 2.5s grace; `hdReads` names source-button steps with nothing to use; Dizipal floor 2165 → 2168 |
 | 2026-12-14 | `34623a4` | `24caaaa9-92df-438e-847b-665985d3c0b4` | HDFilm served no play from 12-07 (`hd:no_stream` for every accepted viewer): its pages no longer name their player. Source buttons read (`readHdFilmSourceButtons`, decoy skipped), `/video/{id}/` asked with `X-Requested-With: fetch`, the `/__hdc/r/` redirect followed to `/rplayer/{id}/` in the session, whose fetch now reports its final URL; Dizipal floor 2164 → 2165 |
 | 2026-12-06 | `05470cc` | `0bd9b322-bc6c-4923-9dba-0b2f2d5a42d9` | All four providers serving (Dizipal's player back since 11-29, now on 2164). Slow "Not available": a second pass runs only when the first ended within 10s (`RESOLVER_SECOND_PASS_WITHIN_MS`; 1 play from 92 second passes since 11-23); Kült Filmler's tier waits 10s, was 14, and no longer asks for a second pass; Dizipal floor 2162 → 2164 |
 | 2026-11-29 | `9f1a47a` | `ea7ae358-f57f-4f7c-9d5e-9eaeb8e90ddd` | Dizipal on 2162 with its player refusing (`/_pb` and `/ajax-player-config` 403, in a browser too): a beacon refused on both renders opens `DIZIPAL_PLAYER` (`noteProviderDown`), so plays stop running its chain and waiting out the priority grace; Dizipal tier limited to 12s, Turkish-title wait to 4s, a failed title lookup no longer cached; `webSession` `maxFailureCooldownMs` (Kült Filmler 3 → 30 min after challenges failed in a row); Dizipal floor 2161 → 2162 |
