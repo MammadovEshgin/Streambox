@@ -433,3 +433,96 @@ test("Kült Filmler still in its challenge holds the answer 10s, and asks for no
     reset();
   }
 });
+
+// 2026-12-24: Dizipal answers the app's player-config slowly on purpose (3-5s
+// from a fast line, more on a phone). At a 6s timeout the app gave up, rendered
+// the page again and gave up again: 12s, then "Not available" for a title only
+// Dizipal has. And a stream Dizibal already had waited 2.5s for it every time.
+test("a player-config POST that gets no answer is not repeated on a second render", async () => {
+  reset();
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  let renders = 0;
+  let configTimeout = 0;
+  axios.get = (async (url: string) => {
+    if (url.includes("/film/dune")) {
+      renders += 1;
+      return { status: 200, headers: {}, data: DIZIPAL_PAGE };
+    }
+    throw notFound();
+  }) as typeof axios.get;
+  axios.post = (async (url: string, _body: unknown, config: { timeout?: number }) => {
+    if (url.endsWith("/_pb")) return { status: 200, headers: {}, data: { ok: true } };
+    configTimeout = config.timeout ?? 0;
+    throw timedOut();
+  }) as typeof axios.post;
+  try {
+    assert.equal(await __internal.fetchDizipalStreamUrl("https://dizipal2168.com/film/dune"), null);
+    assert.equal(renders, 1, "a second render and wait would not fit the tier's 12s");
+    assert.equal(configTimeout, 9_000, "one longer wait, where two 6s ones ended in nothing");
+  } finally {
+    axios.get = originalGet;
+    axios.post = originalPost;
+    reset();
+  }
+});
+
+test("Dizipal is waited for only while its last player answer was quicker than the wait", () => {
+  reset();
+  mock.timers.enable({ apis: ["Date"] });
+  try {
+    assert.equal(__internal.isDizipalTooSlowToWaitFor(), false, "nothing measured yet");
+    __internal.noteDizipalConfigTime(3_300);
+    assert.equal(__internal.isDizipalTooSlowToWaitFor(), true);
+    __internal.noteDizipalConfigTime(400);
+    assert.equal(__internal.isDizipalTooSlowToWaitFor(), false, "quick again: the wait comes back");
+    __internal.noteDizipalConfigTime(5_000);
+    mock.timers.tick(31 * 60_000);
+    assert.equal(__internal.isDizipalTooSlowToWaitFor(), false, "an old measurement is not held against it");
+  } finally {
+    mock.timers.reset();
+    reset();
+  }
+});
+
+test("a stream in hand waits only for the tiers above it that could still make the wait", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const never = new Promise<string | null>(() => undefined);
+  const isHit = (value: string | null) => Boolean(value);
+  const settled = async (task: Promise<string | null>) => {
+    let value: string | null | undefined;
+    void task.then((result) => (value = result));
+    await flushTurns();
+    return value;
+  };
+  try {
+    // The tier above is too slow to wait for: the stream is given at once.
+    const unheld = __internal.firstHitByPriority([never, Promise.resolve("dizibal")], 2_500, isHit, () => false);
+    assert.equal(await settled(unheld), "dizibal");
+
+    // Worth waiting for: held for the grace, as before.
+    const held = __internal.firstHitByPriority([never, Promise.resolve("dizibal")], 2_500, isHit);
+    assert.equal(await settled(held), undefined);
+    mock.timers.tick(2_500);
+    assert.equal(await settled(held), "dizibal");
+
+    // HDFilm (worth it) still running, Dizipal (not) too: the wait is HDFilm's,
+    // and ends the moment HDFilm says no.
+    let hdfilmMisses: (value: string | null) => void = () => undefined;
+    const hdfilm = new Promise<string | null>((resolve) => (hdfilmMisses = resolve));
+    const mixed = __internal.firstHitByPriority([hdfilm, never, Promise.resolve("dizibal")], 2_500, isHit, (index) => index !== 1);
+    assert.equal(await settled(mixed), undefined, "HDFilm may still answer");
+    hdfilmMisses(null);
+    assert.equal(await settled(mixed), "dizibal", "nothing left worth the wait");
+
+    // A higher tier that does answer inside the grace still wins.
+    let hdfilmHits: (value: string | null) => void = () => undefined;
+    const late = new Promise<string | null>((resolve) => (hdfilmHits = resolve));
+    const won = __internal.firstHitByPriority([late, Promise.resolve("dizibal")], 2_500, isHit);
+    await flushTurns();
+    hdfilmHits("hdfilm");
+    assert.equal(await settled(won), "hdfilm");
+  } finally {
+    mock.timers.reset();
+  }
+});

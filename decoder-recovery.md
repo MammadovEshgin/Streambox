@@ -38,6 +38,8 @@ provider answered on every play. Run the queries in `docs/live-ops.md`
 | `hd:no_player` | HDFilm's page for that title has no video | Nothing: they removed it |
 | No `dizipal` plays; `dp:miss` everywhere | Dizipal moved, or its player chain changed, or it is down | "Dizipal" below |
 | No `dizibal` plays | Dizibal changed or is down | "Dizibal" below |
+| `hdfilm_session` `ready` with an empty `title`, or `moved` rows | HDFilm's address redirects to a new one | The app follows it (`onSiteMoved`); ask the owner to update the `hdfilm` row in `provider_configs`, there is no bot command for it |
+| `dp:miss` at about 12000 with `passes: 1` | Dizipal's tier ran out its limit: its player answer is slower than the app waits | "Dizipal finds the title but nothing plays" below |
 | `kultfilmler_session` `challenge_timeout` / `blocked` | Cloudflare does not let that phone's WebView in | Nothing: per network. The session rests longer after each failure in a row (3 → 30 min) |
 | Long `durationMs` with `passes: 2` | A request got no answer in a first pass shorter than 10s, so the resolve ran again | Find the slow tier in `tiers` |
 | `durationMs` near 20000 with a tier `pending` | That tier ran past the resolver's ceiling | Every tier but HDFilm has its own limit (Dizipal and Dizibal 12s, Kült Filmler 10s); find what the pending one waits on |
@@ -62,7 +64,7 @@ Use this when telemetry shows `hd:no_stream` for viewers HDFilm accepts.
 curl, axios and `npm run check:hdfilm` all get a challenge or a block page
 (since 2026-11-19). Use the Playwright browser:
 
-1. Open `https://www.hdfilmcehennemi.nl/dizi/streambox/` and wait until the
+1. Open `https://www.hdfilmcehennemi.is/dizi/streambox/` and wait until the
    title is HDFilm's own 404 page ("404 Hata … Hdfilmcehennemi"), not "Just a
    moment…". This is the page the app's hidden session holds.
 2. From that page, `fetch(url, { credentials: "same-origin" })` the film (or
@@ -85,7 +87,7 @@ Find the page to fetch with the search, which answers plain requests:
 
 ```bash
 curl -s -H 'X-Requested-With: fetch' -H 'Accept: application/json' \
-  'https://www.hdfilmcehennemi.nl/search/?q=inception' | head -c 300
+  'https://www.hdfilmcehennemi.is/search/?q=inception' | head -c 300
 ```
 
 The header value matters: with `XMLHttpRequest` the search returns a 404 page.
@@ -169,7 +171,7 @@ poll a blocked host in a loop.
 
 ## Background context (so you don't re-derive it every time)
 
-**What's actually breaking.** HDFilm (`hdfilmcehennemi.nl`) hides each stream
+**What's actually breaking.** HDFilm (`hdfilmcehennemi.is`) hides each stream
 URL behind an obfuscated decoder on its player page. Until Sep 2026 the pieces
 were named `s_*` and `dc_XXXX(value_parts)`; **since 2026-09-08 every
 identifier is random** (`var avdp1 = h738([...])`), so nothing may key off a
@@ -241,7 +243,7 @@ The script itself can no longer reach HDFilm (see "Failure modes").
 
 1. the `.mobi` embed — plain HTML. Since 2026-11-15 it answers the app 404
    (it loads only framed by HDFilm's own site), so it serves nothing;
-2. `https://www.hdfilmcehennemi.nl/rplayer/{rid}/` — the same video's player
+2. `https://www.hdfilmcehennemi.is/rplayer/{rid}/` — the same video's player
    on the main domain, named by that `rapidrame_id`. Older titles wrap its
    decoder in `eval(function(p,a,c,k,e,d){...})` packer.js, which
    `tryUnpackInlinePackerJs` expands first. Non-browser clients get an
@@ -278,7 +280,7 @@ jump: 2150 → 2161 on 2026-11-26.
 
 ```powershell
 # Walk the chain from the shipped floor and print where it lands.
-curl.exe -sSI https://dizipal2165.com/ | Select-String -Pattern 'location|HTTP/'
+curl.exe -sSI https://dizipal2168.com/ | Select-String -Pattern 'location|HTTP/'
 ```
 
 Before trusting a higher number, check what the old domains redirect to: the
@@ -343,6 +345,14 @@ in 0.3s. A plain request to the plain path gets no `data-cfg`. That difference
 is their browser check, not something to work around: Dizipal plays simply
 take 5-7s to start.
 
+By 2026-12-24 that answer took 3-5s from a fast line and longer on phones,
+past the 6s the app allowed: it timed out, rendered again, timed out again and
+the tier ran out its 12s (`dp:miss/12012`). The POST now gets 9s and is not
+repeated when unanswered, and a lower tier's stream is not held for Dizipal
+while its last answer took longer than the 2.5s priority grace. To see the
+current delay, trace the chain with an axios interceptor around
+`resolveWebPlayerUrl` in a temp script and read the config POST's time.
+
 History, for orientation: the endpoint has been renamed before
 (`/ajax-player-config` ↔ `/ajax/player-config`, Sept 2026;
 `DIZIPAL_PLAYER_CONFIG_PATHS` tries the known ones on a 404), and until
@@ -396,7 +406,7 @@ answers plain requests:
 
 ```bash
 # MUST send X-Requested-With: fetch. With "XMLHttpRequest" this 404s.
-curl -s -H 'X-Requested-With: fetch' 'https://www.hdfilmcehennemi.nl/search/?q=inception' | head -c 200
+curl -s -H 'X-Requested-With: fetch' 'https://www.hdfilmcehennemi.is/search/?q=inception' | head -c 200
 ```
 
 A JSON `{"query":…,"results":[…]}` means the site is up for this network. A
@@ -566,7 +576,7 @@ the app's bug.
 - **No resolver workflow in CI, and no HDFilm check in the Worker monitor.**
   `.github/workflows/ci.yml` (typecheck / lint / test) is fine and stays.
   Cloudflare blocks GitHub's and Cloudflare Workers' datacenter IPs on
-  `www.hdfilmcehennemi.nl` and `hdfilmcehennemi.mobi` (403 "Just a moment…" on
+  `www.hdfilmcehennemi.is` and `hdfilmcehennemi.mobi` (403 "Just a moment…" on
   every path; re-verified 2026-09-22 with `wrangler dev --remote`), so such a
   check fails on every run and trains everyone to ignore the alerts.
 - **HDFilm can only be observed from phones and from a real browser.** Since

@@ -423,7 +423,7 @@ test("hostname-keyed decoder fails closed without the page, and is wrong for ano
   const elsewhere = runRapidrameDecoder(
     LIVE_OCT_22_2026_SELF_SOURCE,
     LIVE_OCT_22_2026_SELF_PARTS.slice(),
-    "https://www.hdfilmcehennemi.nl/rplayer/x/"
+    "https://www.hdfilmcehennemi.is/rplayer/x/"
   );
   assert.notEqual(elsewhere, "https://srv12.cdnimages2034.shop/hls/edgeoftomorrow2014bluray1080pdualmp4-aFlcLkKnwQx.mp4/txt/master.txt");
 });

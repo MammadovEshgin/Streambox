@@ -302,7 +302,7 @@ test("HDFilm buildHdFilmResult ALWAYS goes native when a stream URL was decoded,
   // Regression guard: previously a 'normal' master playlist (preferNative=false)
   // would fall through to the WebView player. That fragile path triggered the
   // POCO F7 / HyperOS black-screen-on-pre-roll bug for titles like "Still Alice".
-  const pageUrl = "https://www.hdfilmcehennemi.nl/still-alice-2014-izle/";
+  const pageUrl = "https://www.hdfilmcehennemi.is/still-alice-2014-izle/";
   const nativeFallback = {
     streamUrl: "https://srv9.cdn.example/hls/still-alice.mp4/txt/master.txt",
     streamType: "m3u8",
@@ -325,7 +325,7 @@ test("HDFilm buildHdFilmResult ALWAYS goes native when a stream URL was decoded,
 
 test("HDFilm buildHdFilmResult goes native for the legacy preferNative=true shape too", () => {
   // The disguised-.jpg HLS case (older behavior) still goes native.
-  const pageUrl = "https://www.hdfilmcehennemi.nl/some-movie/";
+  const pageUrl = "https://www.hdfilmcehennemi.is/some-movie/";
   const nativeFallback = {
     streamUrl: "https://srv9.cdn.example/hls/movie.mp4/txt/master.txt",
     streamType: "m3u8",
@@ -727,7 +727,7 @@ test("Dizibal anime plays its direct MP4 — only when the source answers", asyn
 
 test("HDFilm buildHdFilmResult falls back to WebView only when no stream was decoded", () => {
   // Decoder couldn't extract a stream — the on-page JWPlayer is the last resort.
-  const pageUrl = "https://www.hdfilmcehennemi.nl/some-movie/";
+  const pageUrl = "https://www.hdfilmcehennemi.is/some-movie/";
   const result = __internal.buildHdFilmResult(pageUrl, undefined, null);
 
   assert.equal(result.source, "hdfilm");
@@ -754,22 +754,22 @@ test("HDFilm buildHdFilmResult propagates qualityWarning into the native result"
 });
 
 test("HDFilm extractHdFilmEmbedUrl recognizes lazy-loaded data-src iframes (Still Alice fix)", () => {
-  // Real HTML shape from hdfilmcehennemi.nl pages that lazy-load their player
+  // Real HTML shape from hdfilmcehennemi.is pages that lazy-load their player
   // iframe (Still Alice / Unutma Beni was the first reported case). Before the
   // fix the regex only matched `src=`, so these titles fell through to the
   // fragile WebView path that caused the POCO F7 black screen.
   const pageHtml = [
-    '<iframe class="rapidrame" data-src="https://www.hdfilmcehennemi.nl/rplayer/4u445b9hmyeb/"',
+    '<iframe class="rapidrame" data-src="https://www.hdfilmcehennemi.is/rplayer/4u445b9hmyeb/"',
     '   width="100%" height="100%" allowfullscreen></iframe>'
   ].join("\n");
 
-  const embedUrl = __internal.extractHdFilmEmbedUrl(pageHtml, "https://www.hdfilmcehennemi.nl/hd-unutma-beni-izle-5/");
-  assert.equal(embedUrl, "https://www.hdfilmcehennemi.nl/rplayer/4u445b9hmyeb/");
+  const embedUrl = __internal.extractHdFilmEmbedUrl(pageHtml, "https://www.hdfilmcehennemi.is/hd-unutma-beni-izle-5/");
+  assert.equal(embedUrl, "https://www.hdfilmcehennemi.is/rplayer/4u445b9hmyeb/");
 });
 
 test("HDFilm extractHdFilmEmbedUrl still finds plain src= iframes", () => {
   const pageHtml = '<iframe src="https://hdfilmcehennemi.mobi/video/embed/abc123/" allowfullscreen></iframe>';
-  const embedUrl = __internal.extractHdFilmEmbedUrl(pageHtml, "https://www.hdfilmcehennemi.nl/whatever/");
+  const embedUrl = __internal.extractHdFilmEmbedUrl(pageHtml, "https://www.hdfilmcehennemi.is/whatever/");
   assert.equal(embedUrl, "https://hdfilmcehennemi.mobi/video/embed/abc123/");
 });
 
@@ -1900,7 +1900,7 @@ test("a title with its own ' - ' still matches HDFilm's 'Turkish - English' list
   // Split on every dash, "John Wick 3 Parabellum - John Wick: Chapter 3 - Parabellum"
   // never offered the English title whole, and the film scored 43 against itself.
   const listing = {
-    href: "https://www.hdfilmcehennemi.nl/hd-john-wick-3-parabellum-1080p-full-hd-izle-hdf-106/",
+    href: "https://www.hdfilmcehennemi.is/hd-john-wick-3-parabellum-1080p-full-hd-izle-hdf-106/",
     text: "2019 7.4 Film John Wick 3 Parabellum - John Wick: Chapter 3 - Parabellum",
     title: "John Wick 3 Parabellum - John Wick: Chapter 3 - Parabellum",
     resultYear: "2019",
@@ -1943,7 +1943,7 @@ test("an '&' title is also searched with 'and', punctuation kept, before the swe
 });
 
 test("HDFilm listing entities are decoded before scoring (Léon, Philosopher's Stone)", () => {
-  const row = (title: string, year: string) => ({ href: "https://www.hdfilmcehennemi.nl/x/", text: title, title, resultYear: year });
+  const row = (title: string, year: string) => ({ href: "https://www.hdfilmcehennemi.is/x/", text: title, title, resultYear: year });
   const leon = __internal.extractH4Title('<h4 class="title">Sevginin G&uuml;c&uuml; - L&eacute;on: The Professional</h4>');
   assert.equal(leon, "Sevginin Gücü - Léon: The Professional");
   assert.ok(__internal.scoreHdFilmResult(row(leon, "1994"), "Léon: The Professional", "1994") >= 120);
@@ -1952,7 +1952,7 @@ test("HDFilm listing entities are decoded before scoring (Léon, Philosopher's S
 });
 
 test("Vol./Volume, Pt/Part and roman numerals are one word on both sides", () => {
-  const row = (title: string, year: string) => ({ href: "https://www.hdfilmcehennemi.nl/x/", text: title, title, resultYear: year });
+  const row = (title: string, year: string) => ({ href: "https://www.hdfilmcehennemi.is/x/", text: title, title, resultYear: year });
   assert.ok(__internal.scoreHdFilmResult(row("Galaksinin Koruyucuları 3 - Guardians of the Galaxy Volume 3", "2023"), "Guardians of the Galaxy Vol. 3", "2023") >= 120);
   assert.ok(__internal.scoreHdFilmResult(row("Geleceğe Dönüş 2 - Back to the Future Part 2", "1989"), "Back to the Future Part II", "1989") >= 120);
   // Different instalments stay different.
@@ -1975,9 +1975,9 @@ test("the search plan sends the title's most distinctive word before giving up",
 test("HDFilm falls back to its /rplayer/ page when the .mobi video host refuses", async () => {
   // The Cycle, 2026-10-28: hdfilmcehennemi.mobi answered 429 to the whole
   // address, and the title fell through to "Not available".
-  const pageUrl = "https://www.hdfilmcehennemi.nl/the-cycle-2026/";
+  const pageUrl = "https://www.hdfilmcehennemi.is/the-cycle-2026/";
   const embedUrl = "https://hdfilmcehennemi.mobi/video/embed/W1iGIP93PZT/?rapidrame_id=ss6tggj5phmo";
-  assert.equal(__internal.hdFilmRplayerUrl(embedUrl), "https://www.hdfilmcehennemi.nl/rplayer/ss6tggj5phmo/");
+  assert.equal(__internal.hdFilmRplayerUrl(embedUrl), "https://www.hdfilmcehennemi.is/rplayer/ss6tggj5phmo/");
 
   const rplayer = String.raw`<script>var configs = { //sources: [{file:atob(file_link)}],
 sources: [{file:"https://s231.rapidrame.com/hls2/01/00037/ss6tggj5phmo_,l,.urlset/master.m3u8?t=x"}],
@@ -1994,9 +1994,9 @@ tracks: [{"file":"\/srt\/00037\/ss6tggj5phmo_Turkish.vtt","label":"Türkçe Alty
   try {
     const check = await __internal.checkVideoAvailability(pageUrl);
     assert.equal(check.nativeFallback?.streamUrl, "https://s231.rapidrame.com/hls2/01/00037/ss6tggj5phmo_,l,.urlset/master.m3u8?t=x");
-    assert.equal(check.nativeFallback?.referer, "https://www.hdfilmcehennemi.nl/rplayer/ss6tggj5phmo/");
+    assert.equal(check.nativeFallback?.referer, "https://www.hdfilmcehennemi.is/rplayer/ss6tggj5phmo/");
     assert.deepEqual(check.nativeFallback?.subtitles, [
-      { url: "https://www.hdfilmcehennemi.nl/srt/00037/ss6tggj5phmo_Turkish.vtt", label: "Türkçe Altyazı", lang: "tr" },
+      { url: "https://www.hdfilmcehennemi.is/srt/00037/ss6tggj5phmo_Turkish.vtt", label: "Türkçe Altyazı", lang: "tr" },
     ]);
     assert.ok(asked.indexOf(embedUrl) < asked.findIndex((url) => url.includes("/rplayer/")), "the .mobi host is asked first");
   } finally {

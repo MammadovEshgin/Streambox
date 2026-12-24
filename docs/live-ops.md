@@ -241,6 +241,10 @@ from film and series detail pages). The events, and how to read them:
   challenge followed by HDFilm's own 404 page ("404 Hata … Hdfilmcehennemi"): a working
   session. One load in under half a second is a session reopened with its clearance still
   valid.
+- `hdfilm_session` `moved` (since 2026-12-24) means the session's page was redirected to a
+  new address of the site and the session reopened there (`to`). Before that, a `ready` row
+  with an empty `title` and one load was the WebView sitting on a blank page after such a
+  redirect, not a working session.
 - `hdfilm_session` `blocked` with the title "451 - Yasal Nedenlerle Erisime Kapali" is
   HDFilm's legal block: it refuses that viewer's network on every request, the search
   included. Before 2026-11-26 the same page was logged as a one-load `ready`. Nothing in the
@@ -259,7 +263,10 @@ from film and series detail pages). The events, and how to read them:
   `gate` (the `/__hdc/` redirect to the player), `rplayer` or `embed`; `via` is `native` or
   `web` (the session); the outcome is an HTTP status, `cf` (Cloudflare's challenge), `app` or
   `403app` (HDFilm's app-block page), `timeout`, `unavailable` (the session is resting after
-  a failed challenge), `skipped` (the breaker) or `ok-xrw`. `page:native:cf` and
+  a failed challenge), `skipped` (the breaker), `ok-xrw`, or, since 2026-12-24, a step that
+  answered with nothing to use: `page:web:nobutton` (no source button), `video:web:noplayer`,
+  `video:web:offsite` (the source leads off the site) and `gate:web:nostream` (the player
+  page decoded to nothing). `page:native:cf` and
   `embed:native:404` appear on healthy plays: the first native try is always challenged, and
   the `.mobi` embed always refuses the app.
 

@@ -15,7 +15,7 @@ import { createWebSession } from "../src/services/webSession";
 
 type FakeHost = { scripts: string[]; reloads: number };
 
-function openSession(extra: { maxFailureCooldownMs?: number } = {}) {
+function openSession(extra: { maxFailureCooldownMs?: number; onSiteMoved?: (url: string) => string | null } = {}) {
   const session = createWebSession({
     ...extra,
     eventName: "test_web",
@@ -290,6 +290,83 @@ test("a read says where its answer came from after a redirect, on the session's 
     send({ kf: "fetch", id, status: 200, challenged: false, body: "a" });
     assert.deepEqual(await silent, { ok: true, body: "a" });
   } finally {
+    session.resetForTests();
+  }
+});
+
+// 2026-12-18: HDFilm's address began redirecting to a new one. The WebView may
+// not follow a redirect off the session's origin, so it sat on a blank page,
+// and a blank page has a body and no challenge: every phone reported "ready".
+test("a blank page is not a ready session", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { session, send } = openSession();
+  try {
+    const read = session.fetchText(URL_A);
+    send({ kf: "page", ready: true, href: "about:blank", title: "" });
+    assert.equal(session.isOpening(), true, "still waiting for the site's own page");
+    assert.equal(session.isReady(), false);
+    send({ kf: "page", ready: true, href: "https://site.example/hold", title: "Site" });
+    assert.equal(session.isReady(), true);
+    void read;
+  } finally {
+    mock.timers.reset();
+    session.resetForTests();
+  }
+});
+
+test("a session page redirected to the site's new address moves the session there", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const asked: string[] = [];
+  const { session, generations, pageReady } = openSession({
+    onSiteMoved: (url) => {
+      asked.push(url);
+      return new URL(url).hostname === "site.example.org" ? new URL(url).origin : null;
+    },
+  });
+  try {
+    const read = session.fetchText(URL_A);
+    assert.equal(session.isOpening(), true);
+
+    // Somewhere else entirely: refused, and the session stays where it is.
+    assert.equal(session.isNavigationAllowed("https://ads.example.net/landing"), false);
+    mock.timers.tick(0);
+    assert.equal(session.getOrigin(), "https://site.example");
+
+    // The site's new address: still not loaded in this WebView, but followed.
+    assert.equal(session.isNavigationAllowed("https://site.example.org/hold"), false);
+    assert.deepEqual(asked, ["https://ads.example.net/landing", "https://site.example.org/hold"]);
+    mock.timers.tick(0);
+    assert.equal(session.getOrigin(), "https://site.example.org");
+    assert.equal(session.sessionUrl(), "https://site.example.org/hold");
+    assert.equal(session.isOpening(), true, "reopened at once on the new address");
+    assert.equal(generations.at(-1), 1, "in a fresh WebView");
+    assert.deepEqual(await read, { ok: false, reason: "timeout" }, "what asked the old address is worth asking again");
+
+    pageReady();
+    assert.equal(session.isReady(), true);
+    assert.equal(session.isNavigationAllowed("https://site.example.org/next"), true);
+  } finally {
+    mock.timers.reset();
+    session.resetForTests();
+  }
+});
+
+test("a WebView that followed the redirect by itself is moved the same way, and a loop stops", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let hop = 0;
+  const { session, send } = openSession({ onSiteMoved: (url) => new URL(url).origin });
+  try {
+    session.warm();
+    for (const next of ["https://b.example", "https://c.example", "https://d.example"]) {
+      send({ kf: "page", ready: true, href: `${next}/hold`, title: "Site" });
+      mock.timers.tick(0);
+      hop += 1;
+      assert.equal(session.isReady(), false, "a page on another origin is never the ready session");
+    }
+    assert.equal(hop, 3);
+    assert.equal(session.getOrigin(), "https://c.example", "two moves, then it stops following");
+  } finally {
+    mock.timers.reset();
     session.resetForTests();
   }
 });

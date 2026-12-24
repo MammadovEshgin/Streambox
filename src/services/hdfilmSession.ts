@@ -18,11 +18,30 @@
  * not gated) and the `.mobi` host stay native.
  */
 
+import { recordObservedBaseUrl } from "./providerConfigService";
 import { createWebSession } from "./webSession";
+
+/** HDFilm under any top-level domain: it moved from .nl to .is on 2026-12-18. */
+function isHdfilmHost(hostname: string): boolean {
+  return /^(www\.)?hdfilmcehennemi\.[a-z]{2,12}$/i.test(hostname);
+}
 
 export const hdfilmSession = createWebSession({
   eventName: "hdfilm_session",
-  initialOrigin: "https://www.hdfilmcehennemi.nl",
+  initialOrigin: "https://www.hdfilmcehennemi.is",
+  // The old address redirects to the new one. A phone HDFilm blocks never
+  // learned the new address from a search (its searches answer 451), so its
+  // session sat on a blank page; this is where it learns it.
+  onSiteMoved: (url) => {
+    try {
+      const moved = new URL(url);
+      if (moved.protocol !== "https:" || !isHdfilmHost(moved.hostname)) return null;
+      recordObservedBaseUrl("hdfilm", moved.origin);
+      return moved.origin;
+    } catch {
+      return null;
+    }
+  },
   sessionUrl: (origin) => `${origin}/dizi/streambox/`,
   // HDFilm's own page (its 404 names the site in the title), or failing that
   // anything but the challenge or block page. The challenge is told by

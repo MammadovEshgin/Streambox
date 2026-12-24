@@ -17,7 +17,7 @@ import { __internal, resolveWebPlayerUrl } from "../src/services/WebPlayerServic
 // covers the WebView session underneath.
 // ---------------------------------------------------------------------------
 
-const BASE = "https://www.hdfilmcehennemi.nl";
+const BASE = "https://www.hdfilmcehennemi.is";
 const FILM = `${BASE}/verity-2026/`;
 const OTHER_FILM = `${BASE}/the-dog-stars-2026/`;
 // A page with a player but no source button to press: these tests are about
@@ -227,7 +227,7 @@ test("a resolve says what each tier came to and which HDFilm step stopped it", a
   const originalGet = axios.get;
   const originalPost = axios.post;
   axios.get = (async (url: string) => {
-    if (url.includes("hdfilmcehennemi.nl/search/")) {
+    if (url.includes("hdfilmcehennemi.is/search/")) {
       return {
         status: 200,
         data: { results: ['<a href="/verity-2026/"><h4>Verity</h4><span class="year">2026</span></a>'] },
@@ -235,7 +235,7 @@ test("a resolve says what each tier came to and which HDFilm step stopped it", a
         config: { url },
       };
     }
-    if (url.includes("hdfilmcehennemi.nl/")) throw challenge();
+    if (url.includes("hdfilmcehennemi.is/")) throw challenge();
     throw Object.assign(new Error("Request failed with status code 404"), { response: { status: 404, headers: {}, data: "" } });
   }) as typeof axios.get;
   axios.post = (async () => {

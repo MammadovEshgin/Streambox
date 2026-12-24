@@ -26,7 +26,7 @@ test("isBlockedPlayerNavigation flags common ad/tracker URLs", () => {
   assert.equal(isBlockedPlayerNavigation("https://doubleclick.net/foo"), true);
   assert.equal(isBlockedPlayerNavigation("https://example.com/ads/banner"), true);
   assert.equal(isBlockedPlayerNavigation("intent://app/path"), true);
-  assert.equal(isBlockedPlayerNavigation("https://hdfilmcehennemi.nl/movie"), false);
+  assert.equal(isBlockedPlayerNavigation("https://hdfilmcehennemi.is/movie"), false);
 });
 
 test("isTrustedPlayerFrameUrl recognises known provider frames", () => {
@@ -114,14 +114,14 @@ test("shouldAllowPlayerWebViewRequest blocks ad URLs in any frame", () => {
   assert.equal(
     shouldAllowPlayerWebViewRequest(
       { url: "https://doubleclick.net/ad/foo", isTopFrame: false },
-      "https://hdfilmcehennemi.nl/"
+      "https://hdfilmcehennemi.is/"
     ),
     false
   );
   assert.equal(
     shouldAllowPlayerWebViewRequest(
       { url: "https://doubleclick.net/ad/foo", isTopFrame: true },
-      "https://hdfilmcehennemi.nl/"
+      "https://hdfilmcehennemi.is/"
     ),
     false
   );
@@ -131,7 +131,7 @@ test("shouldAllowPlayerWebViewRequest allows trusted frame providers in subframe
   assert.equal(
     shouldAllowPlayerWebViewRequest(
       { url: "https://rapidrame.example/embed/abc", isTopFrame: false },
-      "https://hdfilmcehennemi.nl/movie"
+      "https://hdfilmcehennemi.is/movie"
     ),
     true
   );
@@ -141,7 +141,7 @@ test("shouldAllowPlayerWebViewRequest blocks top-frame jumps to unrelated hosts"
   assert.equal(
     shouldAllowPlayerWebViewRequest(
       { url: "https://unrelated.example/", isTopFrame: true },
-      "https://hdfilmcehennemi.nl/movie"
+      "https://hdfilmcehennemi.is/movie"
     ),
     false
   );
@@ -149,7 +149,7 @@ test("shouldAllowPlayerWebViewRequest blocks top-frame jumps to unrelated hosts"
 
 test("shouldAllowPlayerWebViewRequest rejects non-http(s) schemes", () => {
   assert.equal(
-    shouldAllowPlayerWebViewRequest({ url: "ftp://x.example/foo" }, "https://hdfilmcehennemi.nl/"),
+    shouldAllowPlayerWebViewRequest({ url: "ftp://x.example/foo" }, "https://hdfilmcehennemi.is/"),
     false
   );
 });
@@ -183,14 +183,14 @@ test("a trusted token in the query string or path no longer makes a frame truste
 
 test("rotated provider domains stay trusted", () => {
   assert.equal(isTrustedPlayerFrameUrl("https://dizipal2131.com/film/x"), true);
-  assert.equal(isTrustedPlayerFrameUrl("https://www.hdfilmcehennemi.nl/"), true);
+  assert.equal(isTrustedPlayerFrameUrl("https://www.hdfilmcehennemi.is/"), true);
 });
 
 test("top-frame navigation to a host that merely mentions a token is blocked", () => {
   assert.equal(
     shouldAllowPlayerWebViewRequest(
       { url: "https://attacker.example/?x=hls", isTopFrame: true },
-      "https://hdfilmcehennemi.nl/movie"
+      "https://hdfilmcehennemi.is/movie"
     ),
     false
   );
@@ -198,7 +198,7 @@ test("top-frame navigation to a host that merely mentions a token is blocked", (
   assert.equal(
     shouldAllowPlayerWebViewRequest(
       { url: "https://player.example/hls/embed", isTopFrame: false },
-      "https://hdfilmcehennemi.nl/movie"
+      "https://hdfilmcehennemi.is/movie"
     ),
     true
   );
@@ -209,7 +209,7 @@ test("a page-supplied referer with a token in the query is not trusted HDFilm co
   assert.equal(isTrustedHdFilmRuntimeContext("https://rapidrame.example/embed/abc"), true);
   assert.equal(isTrustedHdFilmRuntimeContext("https://hdfilmcehennemi.mobi/video/embed/x"), true);
   // The main site is not an embed context (same as the regex this replaced).
-  assert.equal(isTrustedHdFilmRuntimeContext("https://www.hdfilmcehennemi.nl/film"), false);
+  assert.equal(isTrustedHdFilmRuntimeContext("https://www.hdfilmcehennemi.is/film"), false);
   // A bare .m3u8 on an unknown CDN with an untrusted referer: nothing vouches for it.
   assert.equal(
     shouldAcceptDiscoveredHdFilmStream(

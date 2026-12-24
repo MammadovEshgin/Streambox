@@ -59,6 +59,12 @@ export type WebSessionOptions = {
   blockedExpression?: string;
   /** The session opened on a block page; `title` is that page's. */
   onBlocked?(title: string): void;
+  /**
+   * The session's page was sent on to another origin (the site changed its
+   * address and the old one redirects). Return that origin to move the session
+   * there, or null to stay: only an address that is plainly the same site.
+   */
+  onSiteMoved?(url: string): string | null;
   /** How long the challenge may take before the session gives up. */
   challengeTimeoutMs: number;
   /** One request inside a cleared session. */
@@ -123,8 +129,11 @@ export function webSessionPageProbe(readyExpression: string, blockedExpression =
   var siteBlocked = false;
   try { siteBlocked = !!(${blockedExpression}); } catch (e) {}
   var engine = String(navigator.userAgent || "").split("Chrome/")[1];
+  var href = "";
+  try { href = String(location.href || ""); } catch (e) {}
   window.ReactNativeWebView.postMessage(JSON.stringify({
     kf: "page",
+    href: href,
     ready: ready,
     engine: parseInt(engine, 10) || 0,
     blocked: siteBlocked || !!document.getElementById("cf-error-details") || /you have been blocked/i.test(text),
@@ -178,6 +187,8 @@ export function createWebSession(options: WebSessionOptions) {
   const listeners = new Set<(open: boolean, generation: number) => void>();
   /** Bumped to make the bridge mount a new WebView in place of a dead one. */
   let generation = 0;
+  /** Moves to a new origin since the session last opened cleanly; a redirect loop stops at two. */
+  let siteMoves = 0;
   /** The page's browser engine version, for telemetry (0 = unknown). */
   let engine = 0;
   /** What the page last reported, for the telemetry of a challenge that never clears. */
@@ -299,6 +310,7 @@ export function createWebSession(options: WebSessionOptions) {
       challengeFrame?: unknown;
       blocked?: unknown;
       engine?: unknown;
+      href?: unknown;
     };
     try {
       message = JSON.parse(raw);
@@ -308,6 +320,17 @@ export function createWebSession(options: WebSessionOptions) {
 
     if (message?.kf === "page") {
       if (phase === "closed") return;
+      // Where the page actually is. A redirect the WebView was not allowed to
+      // follow leaves it on a blank document, which has a body and no
+      // challenge: from 2026-12-18, when HDFilm's address began redirecting to
+      // a new one, that blank page passed for a ready session on every phone.
+      if (typeof message.href === "string") {
+        const pageOrigin = originOf(message.href);
+        if (pageOrigin !== origin) {
+          if (pageOrigin && phase === "opening") followSiteMove(message.href);
+          return;
+        }
+      }
       pageLoads += 1;
       lastPage = {
         title: typeof message.title === "string" ? message.title : "",
@@ -336,6 +359,7 @@ export function createWebSession(options: WebSessionOptions) {
       }
       phase = "ready";
       failedChallenges = 0;
+      siteMoves = 0;
       clearChallengeTimer();
       for (const request of pending.values()) dispatch(request);
       // Warmed ahead of need: nothing to send yet, so start the idle clock.
@@ -404,12 +428,43 @@ export function createWebSession(options: WebSessionOptions) {
    */
   function isNavigationAllowed(url: string): boolean {
     if (url === "about:blank" || url.startsWith("about:srcdoc")) return true;
+    const target = originOf(url);
+    if (!target) return false;
+    if (target === origin || target === "https://challenges.cloudflare.com") return true;
+    // Refused either way; but the session's own page being sent to the site's
+    // new address is a move to follow, not an ad to ignore.
+    if (phase === "opening") followSiteMove(url);
+    return false;
+  }
+
+  function originOf(url: string): string | null {
     try {
       const parsed = new URL(url);
-      return parsed.origin === origin || parsed.origin === "https://challenges.cloudflare.com";
+      return /^https?:$/.test(parsed.protocol) ? parsed.origin : null;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  /**
+   * Reopen the session on the origin its page was redirected to, when the
+   * owner of the session says that is the same site. What was queued asked the
+   * old address, so it is failed as unanswered (worth asking again).
+   */
+  function followSiteMove(url: string): void {
+    if (!options.onSiteMoved || siteMoves >= 2) return;
+    const next = originOf(options.onSiteMoved(url) ?? "");
+    if (!next || next === origin) return;
+    siteMoves += 1;
+    trackEvent(options.eventName, "network", { outcome: "moved", to: next.replace(/^https?:\/\//, "") }, "warning");
+    // Not from inside the WebView's navigation callback.
+    setTimeout(() => {
+      if (next === origin) return;
+      origin = next;
+      close();
+      generation += 1;
+      if (listeners.size > 0) open();
+    }, 0);
   }
 
   /** A request not yet sent waits out the challenge first. */
@@ -573,6 +628,7 @@ export function createWebSession(options: WebSessionOptions) {
     host = null;
     unavailableUntil = 0;
     failedChallenges = 0;
+    siteMoves = 0;
     listeners.clear();
     origin = options.initialOrigin;
   }

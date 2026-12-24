@@ -16,7 +16,7 @@ import {
 // to keep the module's log lines inert.
 (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
 
-const HDFILM = { baseUrl: "https://www.hdfilmcehennemi.nl", referer: "https://www.hdfilmcehennemi.nl/" };
+const HDFILM = { baseUrl: "https://www.hdfilmcehennemi.is", referer: "https://www.hdfilmcehennemi.is/" };
 const DIZIBAL = { baseUrl: "https://dizibal.org", referer: "https://dizibal.org/" };
 const KULTFILMLER = { baseUrl: "https://kultfilmler.net", referer: "https://kultfilmler.net/" };
 
@@ -121,5 +121,5 @@ test("the shipped Dizipal fallback is not behind the last observed live domain",
   assert.notEqual(floor, null);
   const shipped = parseDizipalSuffix(floor!.baseUrl);
   assert.notEqual(shipped, null);
-  assert.equal(shipped! >= 2165, true, `shipped Dizipal fallback is ${shipped}, last verified live was 2165`);
+  assert.equal(shipped! >= 2168, true, `shipped Dizipal fallback is ${shipped}, last verified live was 2168`);
 });

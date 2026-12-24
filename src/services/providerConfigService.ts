@@ -68,8 +68,9 @@ function debugLog(...args: unknown[]) {
  */
 const HARDCODED_FALLBACK: ProviderConfigMap = {
   hdfilm: {
-    baseUrl: "https://www.hdfilmcehennemi.nl",
-    referer: "https://www.hdfilmcehennemi.nl/",
+    // .nl until 2026-12-18; it redirects here since.
+    baseUrl: "https://www.hdfilmcehennemi.is",
+    referer: "https://www.hdfilmcehennemi.is/",
   },
   dizipal: {
     // Dizipal rotates the digit suffix every few days, and each stale step is
@@ -90,9 +91,9 @@ const HARDCODED_FALLBACK: ProviderConfigMap = {
     // 2026-10-30: 2143 → 2145 (2143 redirects through 2144). 2026-11-04: 2145 → 2147. 2026-11-09: 2147 → 2148.
     // 2026-11-12: 2148 → 2149. 2026-11-19: 2149 → 2150. 2026-11-26: 2150 → 2161
     // (the site came back from its 11-21 outage eleven numbers on). 2026-11-27: 2161 → 2162.
-    // 2026-12-04: 2162 → 2164 (through 2163). 2026-12-07: 2164 → 2165.
-    baseUrl: "https://dizipal2165.com",
-    referer: "https://dizipal2165.com/",
+    // 2026-12-04: 2162 → 2164 (through 2163). 2026-12-07: 2164 → 2165. 2026-12-18: 2165 → 2168.
+    baseUrl: "https://dizipal2168.com",
+    referer: "https://dizipal2168.com/",
   },
   dizibal: {
     // dizibal.org (was .com until 2026-09; .com still 301s here) — Turkish

@@ -173,6 +173,8 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   4. *The page does not name its player* (since 2026-12-07). Its source buttons are asked
      for it: `/video/{id}/`, then the `/__hdc/r/…` redirect to `/rplayer/{id}/` (dated note
      below).
+  5. *Its address changes.* `.nl` redirects to `.is` since about 2026-12-18; the session
+     follows such a move by itself (dated note below).
 
   Nothing outside a phone can check HDFilm. The Worker monitor and CI are datacenter IPs
   (403), and since 2026-11-19 `npm run check:hdfilm` cannot read a gated page even from the
@@ -199,6 +201,35 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   One request more per HDFilm play than before. `hdReads` names the new steps `video` and
   `gate`. Verified by replaying two captures (a film, an episode) through the resolver,
   both ending in a playlist that answered 200; not verified on a phone.
+- **HDFilm moved to `hdfilmcehennemi.is` (about 2026-12-18, handled 12-24).** The `.nl`
+  address answers 301 to `www.hdfilmcehennemi.is`; pages, `/video/{id}/`, the `/__hdc/` gate
+  and the decoder are unchanged there. The `provider_configs` row still says `.nl`, and the
+  monitor's bot has no command for HDFilm, so the owner changes that row by hand. Until
+  12-24 a phone learned the new address only from a search that succeeded
+  (`recordObservedBaseUrl`): the detail-page warm opened the session on `.nl`, the WebView
+  was not allowed to follow the redirect off the session's origin, and it sat on a blank
+  page, which has a body and no challenge and so reported `ready` with an empty title
+  (33 of 41 sessions on 12-23). Viewers HDFilm accepts paid for a second session and
+  challenge on their first play (`hd:hit` at 4-10s, against 1-3s; `hd:pending` losing to
+  Dizibal); viewers it blocks never learned the address at all, their searches answering 451.
+  Now: the page probe posts `location.href`, and a page that is not on the session's origin
+  is never ready; a redirect of the session's page to another origin is offered to the
+  session's owner (`onSiteMoved`), and HDFilm's accepts `hdfilmcehennemi.<tld>` over https,
+  records it as the observed base URL and reopens the session there (`hdfilm_session`
+  `moved`, at most two moves per opening). Shipped fallback and the session's initial
+  origin are `.is`.
+- **Dizipal's slow answer, handled (2026-12-24).** On dizipal2168 (since 12-18; floor 2165 →
+  2168) `/ajax-player-config` takes 3-5s from a fast line and more on a phone. At the 6s
+  timeout the app gave up, rendered the page again and gave up again, running out the
+  tier's 12s: `dp:miss/12012` with `passes: 1` on most of the week's slow "Not available"
+  answers, for titles Dizipal has. The POST now gets 9s (`DIZIPAL_PLAYER_CONFIG_TIMEOUT_MS`)
+  and an unanswered one is not followed by a second render. And the priority grace no
+  longer holds a lower tier's stream for a Dizipal that cannot make it: the last
+  player-config time is remembered for 30 minutes, and while it is at least the grace
+  (2.5s) `firstHitByPriority` does not wait for the Dizipal tier
+  (`isDizipalTooSlowToWaitFor`, `isWorthWaitingFor`). HDFilm is still waited for, and so is
+  Dizipal again as soon as one of its answers comes back quickly. The first play of an app
+  session, before anything is measured, waits as before.
 - **Dizipal's player answer is slow for the app (2026-12-14).** On dizipal2165 (since 12-07;
   floor 2164 → 2165) `/ajax-player-config` takes about 3.3s for the `cfg` the doubled-slash
   page hands out (432 characters), against 0.3s for the 56-character one a browser gets on
@@ -420,7 +451,7 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   the real site came back. **Check the old domains' redirect target before trusting a higher
   `dizipalN.com`**: the 22xx band is the clone, and 2200, 2203-2205, 2207 and 2300 are SEO
   squatters serving "güncel adres" landing pages.
-- **Dizipal** rotates its numbered domain (`dizipalN.com` → a higher `N`, currently 2165; it jumped
+- **Dizipal** rotates its numbered domain (`dizipalN.com` → a higher `N`, currently 2168; it jumped
   from 2150 to 2161 on 2026-11-26, and 2141 went
   dark without a redirect, so a device pinned to it reached 2142 only through Supabase). Hops are
   not one per rotation; a stale base costs seconds and past ~21 hops breaks axios.

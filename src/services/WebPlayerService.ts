@@ -2828,8 +2828,12 @@ async function fetchHdFilmSourceEmbedUrl(videoId: string, pageUrl: string): Prom
     // The session hands the body back as text; axios has parsed it already.
     const payload = typeof response.data === "string" ? JSON.parse(response.data) : response.data;
     const html = (payload as { data?: { html?: unknown } } | null)?.data?.html;
-    if (typeof html !== "string") return null;
-    const source = html.match(/<iframe[^>]+\bdata-src=["']([^"']+)["']/i)?.[1] ?? html.match(/<iframe[^>]+\bsrc=["']([^"']+)["']/i)?.[1];
+    const source =
+      typeof html === "string"
+        ? html.match(/<iframe[^>]+\bdata-src=["']([^"']+)["']/i)?.[1] ?? html.match(/<iframe[^>]+\bsrc=["']([^"']+)["']/i)?.[1]
+        : undefined;
+    // Answered, but with no player in it.
+    if (!source) noteHdfilmRead(url, "web", "noplayer");
     return source ? toAbsoluteUrl(pageUrl, source) : null;
   } catch {
     return null;
@@ -2842,13 +2846,21 @@ function isHdFilmRplayerGateUrl(url: string): boolean {
 }
 
 async function resolveHdFilmSourceButtonStream(pageUrl: string, pageHtml: string): Promise<DizipalStreamInfo | null> {
-  for (const button of readHdFilmSourceButtons(pageHtml).slice(0, HDFILM_SOURCE_BUTTON_LIMIT)) {
+  const buttons = readHdFilmSourceButtons(pageHtml);
+  // A miss with every read answered was telling nothing: the notes below say
+  // which step had nothing to give (`hdReads`).
+  if (buttons.length === 0) noteHdfilmRead(pageUrl, "web", "nobutton");
+  for (const button of buttons.slice(0, HDFILM_SOURCE_BUTTON_LIMIT)) {
     const embedUrl = await fetchHdFilmSourceEmbedUrl(button.videoId, pageUrl);
     if (!embedUrl) continue;
     // The older answer, should it return: the embed itself, or the .mobi one
     // that names the rapidrame id of the same-origin player.
     const playerUrl = isHdFilmRplayerGateUrl(embedUrl) || /\/rplayer\//i.test(embedUrl) ? embedUrl : hdFilmRplayerUrl(embedUrl);
-    if (!playerUrl) continue;
+    if (!playerUrl) {
+      // A source that leads off the site ("Close" → the .mobi embed).
+      noteHdfilmRead(`${getHdfilmBaseUrl()}/video/${button.videoId}/`, "web", "offsite");
+      continue;
+    }
     const stream = await resolveHdFilmEmbedStream(playerUrl, pageUrl);
     if (stream?.streamUrl) return stream;
   }
@@ -2904,7 +2916,11 @@ async function resolveHdFilmEmbedStream(embedUrl: string, pageUrl: string): Prom
 
     const servedFrom = embedPageUrl(response, embedUrl);
     const streamUrl = extractRapidrameStreamUrl(response.data, servedFrom);
-    if (!streamUrl) return null;
+    if (!streamUrl) {
+      // The player page was read and nothing decoded from it.
+      noteHdfilmRead(embedUrl, isHdfilmSessionPath(embedUrl) ? "web" : "native", "nostream");
+      return null;
+    }
     // A gate address is a one-off redirect; the player it led to is the page
     // the stream belongs to (`/rplayer/{id}/`, without its `?sg=` token).
     const playerUrl = isHdFilmRplayerGateUrl(embedUrl) && servedFrom !== embedUrl ? servedFrom.split("?")[0] : embedUrl;
@@ -3472,11 +3488,14 @@ async function postDizipalPlayerConfig(
   baseUrl: string,
   pageUrl: string,
   cfg: string,
-  cookieHeader: string | null
+  cookieHeader: string | null,
+  /** Set when the POST got no answer at all in its time. */
+  outcome: { unanswered?: boolean } = {}
 ): Promise<DizipalPlayerConfigResponse | null> {
+  const askedAt = Date.now();
   const postTo = (path: string) =>
     axios.post<DizipalPlayerConfigResponse>(`${baseUrl}${path}`, `cfg=${encodeURIComponent(cfg)}`, {
-      timeout: 6000,
+      timeout: DIZIPAL_PLAYER_CONFIG_TIMEOUT_MS,
       withCredentials: true,
       validateStatus: (status) => status >= 200 && status < 500,
       headers: {
@@ -3505,8 +3524,13 @@ async function postDizipalPlayerConfig(
     // Only a config handed out says the player works: a refusal must not wipe
     // what `fetchDizipalStreamUrl` holds against a player refusing everything.
     if (response.data?.success) noteProviderAnswered(DIZIPAL_PLAYER);
+    noteDizipalConfigTime(Date.now() - askedAt);
     return response.data && typeof response.data === "object" ? response.data : null;
   } catch (error: any) {
+    if (!error?.response) {
+      outcome.unanswered = true;
+      noteDizipalConfigTime(Date.now() - askedAt);
+    }
     // The player's backend down behind its edge is an outage, not a request to
     // repeat: the next render's POST gets the same 520.
     noteProviderSilence(DIZIPAL_PLAYER, error);
@@ -3533,6 +3557,41 @@ async function postDizipalPlayerConfig(
  */
 const DIZIPAL_PLAYER = "Dizipal player";
 
+/**
+ * How long the player-config POST may take. Since 2026-12 the site answers the
+ * app's `cfg` slowly on purpose: 3.3s on 12-14, 3-5s from a fast line on
+ * 12-24, longer on a phone. At the old 6s the app gave up, rendered the page
+ * again, gave up again and ran out the tier's 12s: a title only Dizipal has
+ * came back "Not available" (`dp:miss/12012`, on most slow misses of that
+ * week). One longer wait fits the tier's limit; a second render does not, so an
+ * unanswered POST is not repeated.
+ */
+const DIZIPAL_PLAYER_CONFIG_TIMEOUT_MS = 9_000;
+
+/**
+ * How long Dizipal's last player-config answer took, kept for a while. While
+ * it is longer than the priority grace, Dizipal cannot finish inside that
+ * grace, so a stream a lower tier already has is not held back for it (see
+ * `isWorthWaitingFor`): 85 of 104 Dizibal plays in the week to 2026-12-14
+ * waited the full 2.5s for a Dizipal that was never going to make it. Every
+ * resolve still runs Dizipal's chain, so a fast answer is noticed on the next
+ * play and the wait comes back.
+ */
+const DIZIPAL_SLOW_MEMORY_MS = 30 * 60_000;
+let lastDizipalConfig: { ms: number; at: number } | null = null;
+
+function noteDizipalConfigTime(ms: number): void {
+  lastDizipalConfig = { ms, at: Date.now() };
+}
+
+function isDizipalTooSlowToWaitFor(): boolean {
+  return Boolean(
+    lastDizipalConfig &&
+      Date.now() - lastDizipalConfig.at < DIZIPAL_SLOW_MEMORY_MS &&
+      lastDizipalConfig.ms >= PROVIDER_PRIORITY_GRACE_MS
+  );
+}
+
 async function fetchDizipalStreamUrl(pageUrl: string): Promise<DizipalStreamResult | null> {
   try {
     const pageOrigin = new URL(pageUrl).origin;
@@ -3554,9 +3613,12 @@ async function fetchDizipalStreamUrl(pageUrl: string): Promise<DizipalStreamResu
         const beacon = await postDizipalPlayerBeacon(baseUrl, pageUrl, sessionCookie);
         const cookieHeader =
           attempt === 0 ? null : [sessionCookie, beacon.cookie ?? page.ctCookie].filter(Boolean).join("; ") || null;
-        configResp = await postDizipalPlayerConfig(baseUrl, pageUrl, cfg, cookieHeader);
+        const posted: { unanswered?: boolean } = {};
+        configResp = await postDizipalPlayerConfig(baseUrl, pageUrl, cfg, cookieHeader, posted);
         // Down behind its edge: a second render would only spend another cfg.
         if (!configResp && providerSilence.get(DIZIPAL_PLAYER)?.originDown) return null;
+        // No answer in 9s: a second render and wait would not fit the tier's limit.
+        if (!configResp && posted.unanswered) return null;
         if (beacon.refused && !configResp?.success) refusals += 1;
       }
       if (!configResp?.success) {
@@ -3841,16 +3903,23 @@ const PROVIDER_PRIORITY_GRACE_MS = 2_500;
  */
 function firstNativeByPriority(
   tasks: Array<Promise<WebPlayerResult | null>>,
-  graceMs: number
+  graceMs: number,
+  isWorthWaitingFor?: (index: number) => boolean
 ): Promise<WebPlayerResult | null> {
-  return firstHitByPriority(tasks, graceMs, (value) => Boolean(value?.streamUrl));
+  return firstHitByPriority(tasks, graceMs, (value) => Boolean(value?.streamUrl), isWorthWaitingFor);
 }
 
 /** `firstNativeByPriority` for any kind of answer; `isHit` says which ones count. */
 function firstHitByPriority<T>(
   tasks: Array<Promise<T | null>>,
   graceMs: number,
-  isHit: (value: T | null) => boolean
+  isHit: (value: T | null) => boolean,
+  /**
+   * Whether the tier at `index`, still running, could yet answer inside the
+   * grace. Asked each time a tier finishes; a hit waits only for the tiers
+   * above it that say yes.
+   */
+  isWorthWaitingFor: (index: number) => boolean = () => true
 ): Promise<T | null> {
   const outcomes: Array<{ done: boolean; value: T | null }> = tasks.map(() => ({
     done: false,
@@ -3874,9 +3943,11 @@ function firstHitByPriority<T>(
         if (outcome.value) return answer(outcome.value);
       }
       if (outcomes.every((outcome) => outcome.done)) return answer(null);
-      if (!graceTimer && bestFinishedHit()) {
-        graceTimer = setTimeout(() => answer(bestFinishedHit()), graceMs);
-      }
+      const best = outcomes.findIndex((outcome) => outcome.done && outcome.value);
+      if (best === -1) return;
+      const heldBack = outcomes.some((outcome, index) => index < best && !outcome.done && isWorthWaitingFor(index));
+      if (!heldBack) return answer(outcomes[best].value);
+      if (!graceTimer) graceTimer = setTimeout(() => answer(bestFinishedHit()), graceMs);
     };
 
     tasks.forEach((task, index) => {
@@ -4057,7 +4128,9 @@ async function resolveWebPlayerUrlInner(request: WebPlayerRequest, trace: PassTr
       timed("db", dizibalTier()),
       timed("kf", kultfilmlerTier()),
     ],
-    PROVIDER_PRIORITY_GRACE_MS
+    PROVIDER_PRIORITY_GRACE_MS,
+    // Dizipal is the second tier (index 1).
+    (index) => index !== 1 || !isDizipalTooSlowToWaitFor()
   );
   return result ?? { url: "", source: "not_found" };
 }
@@ -4075,7 +4148,8 @@ export async function resolveNativeAlternativeToHdFilm(request: WebPlayerRequest
   ]);
   const result = await firstNativeByPriority(
     [dizipal, resolveDirectWebPlayerFallback(request)],
-    PROVIDER_PRIORITY_GRACE_MS
+    PROVIDER_PRIORITY_GRACE_MS,
+    (index) => index !== 0 || !isDizipalTooSlowToWaitFor()
   );
   return result ?? { url: "", source: "not_found" };
 }
@@ -4707,7 +4781,13 @@ export const __internal = {
   isSettledOutage: (provider: string) => isSettledOutage(providerSilence.get(provider)),
   isStreamRefused,
   resolveEmbedToM3u8,
-  resetProviderSilence: () => providerSilence.clear(),
+  resetProviderSilence: () => {
+    providerSilence.clear();
+    lastDizipalConfig = null;
+  },
+  firstHitByPriority,
+  noteDizipalConfigTime,
+  isDizipalTooSlowToWaitFor,
   isCloudflareChallengeStatus,
   checkVideoAvailability,
   fetchHdFilmSearch,

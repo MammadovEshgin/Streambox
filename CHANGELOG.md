@@ -4,6 +4,18 @@ Notable user-facing changes to StreamBox, newest first. The app updates over the
 runtime **1.2.0**; update IDs and technical detail for each release are in
 [`ENGINEERING.md`](ENGINEERING.md).
 
+## 2026-12-24
+
+- HDFilm moved to a new address (hdfilmcehennemi.is) around 2026-12-18. The app kept starting
+  from the old one, which made HDFilm slow to start and sometimes miss. It now follows the
+  move by itself and starts from the new address.
+- Titles only Dizipal has play again. Dizipal now answers the app slowly (5 seconds or more);
+  the app used to give up after 6 seconds, ask again, and end in "Not available" after 12. It
+  now waits once, up to 9 seconds.
+- Faster starts from Dizibal. A ready Dizibal video is no longer held back 2.5 seconds for
+  Dizipal while Dizipal is answering too slowly to make use of that wait.
+- Dizipal moved to dizipal2168, which the app now starts from.
+
 ## 2026-12-14
 
 - HDFilm plays again. On 2026-12-07 HDFilm changed how its pages hand out the video player,

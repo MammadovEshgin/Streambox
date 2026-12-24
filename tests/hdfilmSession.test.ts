@@ -22,7 +22,7 @@ import { __internal } from "../src/services/WebPlayerService";
 // for the WebView.
 // ---------------------------------------------------------------------------
 
-const BASE = "https://www.hdfilmcehennemi.nl";
+const BASE = "https://www.hdfilmcehennemi.is";
 const EPISODE = `${BASE}/dizi/the-institute-1/sezon-1/bolum-4/`;
 const FILM = `${BASE}/verity-2026/`;
 // A page with a player but no source button to press: these tests are about
@@ -151,7 +151,7 @@ test("a challenged series page is read through the session", async () => {
     assert.equal(host.scripts.length, 0, "nothing runs on the challenge page");
     hdfilmSession.handleMessage(JSON.stringify({ kf: "page", ready: true, title: "404 Hata" }));
     await until(() => host.scripts.length === 1);
-    assert.match(host.scripts[0], /fetch\("https:\/\/www\.hdfilmcehennemi\.nl\/dizi\/the-institute-1\/sezon-1\/bolum-4\/"/);
+    assert.match(host.scripts[0], /fetch\("https:\/\/www\.hdfilmcehennemi\.is\/dizi\/the-institute-1\/sezon-1\/bolum-4\/"/);
     answerLast(host, EPISODE_HTML);
     assert.equal((await check).available, true);
 
@@ -185,7 +185,7 @@ test("a challenged film page is read through the session; search and the site's 
     await until(() => hdfilmSession.isOpening());
     hdfilmSession.handleMessage(JSON.stringify({ kf: "page", ready: true, title: "404 Hata" }));
     await until(() => host.scripts.length === 1);
-    assert.ok(host.scripts[0].includes('fetch("https://www.hdfilmcehennemi.nl/verity-2026/"'));
+    assert.ok(host.scripts[0].includes('fetch("https://www.hdfilmcehennemi.is/verity-2026/"'));
     answerLast(host, EPISODE_HTML);
     assert.equal((await check).available, true, "Verity (2026): only HDFilm has it, and its page is challenged");
   } finally {

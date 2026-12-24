@@ -15,7 +15,7 @@ import { __internal } from "../src/services/WebPlayerService";
 // ---------------------------------------------------------------------------
 
 const STREAM = "https://s231.rapidrame.com/hls2/01/00037/xdzfk1gjde24_,l,.urlset/master.m3u8?t=abc&s=1";
-const RPLAYER = "https://www.hdfilmcehennemi.nl/rplayer/xdzfk1gjde24/";
+const RPLAYER = "https://www.hdfilmcehennemi.is/rplayer/xdzfk1gjde24/";
 
 // A decoder in the page's own style: one part is a key, the rest join into the payload.
 const DECODER =
@@ -82,6 +82,6 @@ test("an inline source whose decoder is not on the page yields no stream, not a 
 
 test("captions still come from the same page", () => {
   assert.deepEqual(__internal.extractRapidrameSubtitles(playerPage(), RPLAYER), [
-    { url: "https://www.hdfilmcehennemi.nl/srt/00037/xdzfk1gjde24_Turkish.vtt", label: "Türkçe Altyazı", lang: "tr" },
+    { url: "https://www.hdfilmcehennemi.is/srt/00037/xdzfk1gjde24_Turkish.vtt", label: "Türkçe Altyazı", lang: "tr" },
   ]);
 });
