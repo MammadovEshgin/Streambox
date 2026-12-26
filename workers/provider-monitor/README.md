@@ -150,7 +150,7 @@ The bot supports three admin-only commands:
 ```text
 /status
 /set_dizipal https://dizipal2168.com
-/set_dizibal https://dizibal.org
+/set_dizibal https://dizibal.icu
 /set_dizipal https://dizipal2168.com force
 ```
 

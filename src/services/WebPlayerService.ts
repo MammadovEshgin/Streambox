@@ -348,6 +348,22 @@ function isSettledOutage(state: ProviderSilence | undefined): boolean {
   return Boolean(state && (state.originDown || state.outages >= PROVIDER_SETTLED_OUTAGES));
 }
 
+/**
+ * The request that just failed was the probe of a settled outage, and it found
+ * the host as it was: silent, or down behind its edge. That is no news. It
+ * reopens the breaker by itself and is not a reason to run the resolve again.
+ *
+ * Each probe used to need two failures and counted as "ask again", so with
+ * Dizibal's origin dead (2026-12-24 to 12-26) every probe was two timeouts in
+ * two passes: "Not available" took a median 10.0s on 12-25, against 4-6s the
+ * week before, for as long as the outage lasted.
+ */
+function isProbeOfSettledOutage(provider: string, error: unknown): boolean {
+  const response = (error as { response?: { status?: number } } | null)?.response;
+  if (response !== undefined && !isOriginDownStatus(response.status)) return false;
+  return isSettledOutage(providerSilence.get(provider));
+}
+
 /** Let the hosts set aside for a first, unsettled outage be asked again now. */
 function reopenUnsettledProviders(): void {
   for (const [provider, state] of providerSilence) {
@@ -406,7 +422,8 @@ function noteProviderSilence(provider: string, error: unknown): void {
   const previous = providerSilence.get(provider);
   const fresh = previous && now - previous.lastStrikeAt < PROVIDER_STRIKE_WINDOW_MS;
   const strikes = (fresh ? previous.strikes : 0) + 1;
-  const opening = strikes >= PROVIDER_UNREACHABLE_STRIKES;
+  // A settled outage is confirmed by one more failure, not two (see isProbeOfSettledOutage).
+  const opening = strikes >= (isSettledOutage(previous) ? 1 : PROVIDER_UNREACHABLE_STRIKES);
   // One outage per opening: requests already in flight when the breaker opened
   // fail after it, and each used to count as a further outage.
   const alreadyOpen = Boolean(previous && previous.skipUntil > now);
@@ -487,7 +504,7 @@ async function providerGet<T = string>(
     } catch (error: any) {
       lastError = error;
       if (!isCloudflareChallengeStatus(error?.response?.status)) {
-        noteProviderFailure(error);
+        if (!isProbeOfSettledOutage(provider, error)) noteProviderFailure(error);
         noteProviderSilence(provider, error);
         throw error;
       }
@@ -2845,11 +2862,21 @@ function isHdFilmRplayerGateUrl(url: string): boolean {
   return isHdfilmOriginUrl(url) && /\/__hdc\/r\/[0-9a-f]+\/?$/i.test(new URL(url).pathname);
 }
 
+/**
+ * What a page with no source button is. One whose only player is a YouTube
+ * trailer is a title HDFilm lists ahead of its release (an episode not out
+ * yet): `trailer`. Anything else is `nobutton`, and worth a look — a page
+ * that changed looks like that. Pure.
+ */
+function describeButtonlessHdFilmPage(pageHtml: string): "trailer" | "nobutton" {
+  return /<iframe\b[^>]*\bclass=["']youtube["']/i.test(pageHtml) ? "trailer" : "nobutton";
+}
+
 async function resolveHdFilmSourceButtonStream(pageUrl: string, pageHtml: string): Promise<DizipalStreamInfo | null> {
   const buttons = readHdFilmSourceButtons(pageHtml);
   // A miss with every read answered was telling nothing: the notes below say
   // which step had nothing to give (`hdReads`).
-  if (buttons.length === 0) noteHdfilmRead(pageUrl, "web", "nobutton");
+  if (buttons.length === 0) noteHdfilmRead(pageUrl, "web", describeButtonlessHdFilmPage(pageHtml));
   for (const button of buttons.slice(0, HDFILM_SOURCE_BUTTON_LIMIT)) {
     const embedUrl = await fetchHdFilmSourceEmbedUrl(button.videoId, pageUrl);
     if (!embedUrl) continue;
@@ -4163,12 +4190,15 @@ export async function resolveNativeAlternativeToHdFilm(request: WebPlayerRequest
 // every route answers 404 — so it now reads the pages a browser reads:
 //
 //   1. GET /ara/oneri?q={title}   (the header search box; Accept: application/json)
-//        → { movies: [{ title, url, meta }], series: [{ title, url, meta }] }
-//        `title` is the Turkish release name ("Siyah Telefon 2") but the search
-//        also matches the English/original one ("black phone 2" finds it).
-//        `meta` is "Film · 2025" / "Dizi · 2005" / "Anime · 2002"; anime series
-//        sit in `series` with an /anime/{slug} url. No TMDB/IMDb ids anywhere,
-//        and the search is loose (a dozen "The …" titles for "the office").
+//        → { movies: [...], series: [...], anime: [...] }, each item
+//        { title, alt, url, year, badge }. `title` is the Turkish release name
+//        ("Başlangıç") and `alt` the English one ("Inception"), null when they
+//        are the same; the search matches either. `year` is a number. Anime has
+//        its own list, with /anime/{slug} urls. Until 2026-12 an item was
+//        { title, url, meta } — `meta` "Film · 2025" / "Dizi · 2005" — with no
+//        `alt` and anime inside `series`; both shapes are read. No TMDB/IMDb
+//        ids anywhere, and the search is loose (a dozen "The …" titles for
+//        "the office").
 //   2. The watch page: the movie url itself, or
 //        {series url}/season/{S}/episode/{E} (404 when the episode is missing).
 //        A title page's JSON-LD carries `name` plus the English `alternateName`.
@@ -4202,8 +4232,20 @@ const DIZIBAL_PLAYER_TIMEOUT_MS = 10_000;
 // cap how many such pages one search may open.
 const DIZIBAL_MAX_PAGE_CHECKS = 3;
 
-type DizibalSuggestion = { title?: string; url?: string; meta?: string };
-type DizibalSuggestResponse = { movies?: DizibalSuggestion[]; series?: DizibalSuggestion[] };
+type DizibalSuggestion = {
+  title?: string;
+  /** The English name, when the listing is under a Turkish one. */
+  alt?: string | null;
+  url?: string;
+  year?: number | string | null;
+  /** The older answer's "Film · 2025". */
+  meta?: string;
+};
+type DizibalSuggestResponse = {
+  movies?: DizibalSuggestion[];
+  series?: DizibalSuggestion[];
+  anime?: DizibalSuggestion[];
+};
 type DizibalCandidate = { title: string; url: string; year: string | null; titleScore: number };
 type DizibalPlayerBox =
   | { type: "embed"; slug: string; playerOrigin: string }
@@ -4241,20 +4283,20 @@ function rankDizibalSuggestions(
   // Anime FILMS are listed as one-episode anime series ("Jujutsu Kaisen 0
   // Movie" → /anime/jujutsu-kaisen-0-movie/season/1/episode/1), so a movie
   // request also looks at /anime/ entries; films come first on a tie.
-  const items = request.mediaType === "movie"
-    ? [...(response?.movies ?? []), ...(response?.series ?? [])]
-    : response?.series ?? [];
+  const series = [...(response?.series ?? []), ...(response?.anime ?? [])];
+  const items = request.mediaType === "movie" ? [...(response?.movies ?? []), ...series] : series;
   const wantedPath = request.mediaType === "movie" ? /\/(movie|anime)\/[^/?#]+\/?$/ : /\/(series|anime)\/[^/?#]+\/?$/;
   const candidates: DizibalCandidate[] = [];
   for (const item of items) {
     if (!item?.title || !item.url || !wantedPath.test(item.url)) continue;
-    const year = item.meta?.match(/\b(?:19|20)\d{2}\b/)?.[0] ?? null;
+    const year = String(item.year ?? item.meta ?? "").match(/\b(?:19|20)\d{2}\b/)?.[0] ?? null;
     if (isYearIncompatible(year, request.year ?? null)) continue;
     candidates.push({
       title: item.title,
       url: item.url.replace(/\/+$/, ""),
       year,
-      titleScore: scoreDizibalNames([item.title], request),
+      // `alt` settles a Turkish listing here, without opening its page.
+      titleScore: scoreDizibalNames([item.title, item.alt], request),
     });
   }
   return candidates.sort((a, b) => b.titleScore - a.titleScore);
@@ -4367,7 +4409,16 @@ async function findDizibalTitle(request: WebPlayerRequest): Promise<{ url: strin
   return null;
 }
 
-/** Some /video/bolum ids 502 or hang upstream; a HEAD tells them apart cheaply. */
+/**
+ * Some /video/bolum ids 502 or hang upstream; a HEAD tells them apart cheaply.
+ *
+ * On dizibal.icu (2026-12-26) every such file answers 413 to a HEAD, to a plain
+ * GET and to an open-ended `Range: bytes=0-`, and 206 only to a bounded range.
+ * The native player asks open-ended, so it could not play them: the HEAD
+ * failing is the right answer for now, and these titles (the anime films) are
+ * "not found" on Dizibal until the site serves them whole again. Do not swap
+ * this for a bounded-range probe: it passes, and the player then fails.
+ */
 async function isDizibalDirectSourceLive(src: string): Promise<boolean> {
   try {
     await axios.head(src, {
@@ -4509,6 +4560,11 @@ export async function resolveDirectWebPlayerFallback(
  * had its stream within 9.4s, while each "Not available" on a phone still in
  * the challenge took 18-20s. The session stays open after the answer, so a
  * viewer who asks again finds it ready.
+ *
+ * A phone passes that challenge in a median 10.5s (a quarter take over 15s), so
+ * this limit only works when the challenge started well before Watch: the
+ * session is warmed when the app opens (`KULTFILMLER_LAUNCH_WARM_DELAY_MS`),
+ * not only from a detail page.
  */
 const KULTFILMLER_TIER_TIMEOUT_MS = 10_000;
 const KULTFILMLER_PLAYER_TIMEOUT_MS = 8_000;
@@ -4793,6 +4849,7 @@ export const __internal = {
   fetchHdFilmSearch,
   resolveHdFilmNativeFallback,
   readHdFilmSourceButtons,
+  describeButtonlessHdFilmPage,
   decodeDizipalCfg,
   decryptDizipalEnc,
   decodeRapidrameByInterpretingDcBody,

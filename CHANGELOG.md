@@ -4,6 +4,19 @@ Notable user-facing changes to StreamBox, newest first. The app updates over the
 runtime **1.2.0**; update IDs and technical detail for each release are in
 [`ENGINEERING.md`](ENGINEERING.md).
 
+## 2026-12-26
+
+- Dizibal plays again. On 2026-12-24 Dizibal moved to a new address (dizibal.icu) and its old
+  one stopped answering, so nothing played from Dizibal for two days. The app now uses the new
+  address, and reads the site's changed search results.
+- Films only Kült Filmler has (for example "Sentimental Value") no longer say "Not available"
+  on the first try. The site's security check takes a phone 10 seconds or more, and the app
+  started it only when a title was opened. It now starts when the app opens, and gets 30
+  seconds instead of 20 before the app gives up on it.
+- Shorter waits for "Not available" while a source is down. The app re-checks a source that is
+  down with one quick request instead of running the whole search twice.
+- Dizipal moved to dizipal2169, which the app now starts from.
+
 ## 2026-12-24
 
 - HDFilm moved to a new address (hdfilmcehennemi.is) around 2026-12-18. The app kept starting

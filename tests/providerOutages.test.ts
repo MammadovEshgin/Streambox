@@ -526,3 +526,54 @@ test("a stream in hand waits only for the tiers above it that could still make t
     mock.timers.reset();
   }
 });
+
+// 2026-12-24 to 12-26: Dizibal's origin was dead behind Cloudflare (a 522 that
+// takes 19s, so the app saw 5s timeouts). Each time the breaker's cooldown
+// ended, the probe was two timeouts in two passes: "Not available" took a
+// median 10.0s on 12-25, against 4-6s the week before.
+test("a settled outage is probed with one request, and finding it still down is not a second pass", async () => {
+  reset();
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  let dizibalRequests = 0;
+  axios.get = (async (url: string) => {
+    if (url.includes("dizibal")) {
+      dizibalRequests += 1;
+      throw Object.assign(new Error("timeout of 5000ms exceeded"), { code: "ECONNABORTED" });
+    }
+    if (url.includes("/search/")) return { status: 200, headers: {}, data: { results: [] }, config: { url } };
+    if (url.endsWith("/ajax-search")) return { status: 200, headers: {}, data: { success: true, results: [] } };
+    throw notFound();
+  }) as typeof axios.get;
+  axios.post = (async () => {
+    throw notFound();
+  }) as typeof axios.post;
+  const resolve = (n: number) => resolveWebPlayerUrl({ mediaType: "movie", title: `Dead Origin ${n}`, year: "2031" });
+  mock.timers.enable({ apis: ["Date"] });
+  try {
+    let resolves = 0;
+    while (!__internal.isSettledOutage("Dizibal") && resolves < 6) await resolve(7200 + resolves++);
+    assert.equal(__internal.isSettledOutage("Dizibal"), true);
+
+    // The cooldown ends, so the next resolve asks the host once more.
+    mock.timers.tick(3 * 60_000);
+    assert.equal(__internal.isProviderSkipped("Dizibal"), false);
+    const asked = dizibalRequests;
+    const probe = await resolve(7300);
+    assert.equal(probe.source, "not_found");
+    assert.equal(dizibalRequests, asked + 1, "one unanswered request, not two");
+    assert.equal(probe.trace?.passes, 1, "still down is not a reason to ask every provider again");
+    assert.equal(__internal.isProviderSkipped("Dizibal"), true, "and the breaker is open again");
+
+    // A first outage still takes two silent requests: one may be the phone's own bad moment.
+    forgetProviderBackoff();
+    const before = dizibalRequests;
+    await resolve(7301);
+    assert.ok(dizibalRequests - before >= 2, `a fresh outage is asked twice (${dizibalRequests - before})`);
+  } finally {
+    mock.timers.reset();
+    axios.get = originalGet;
+    axios.post = originalPost;
+    reset();
+  }
+});

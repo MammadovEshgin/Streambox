@@ -43,7 +43,7 @@ const UA =
 // Base URL is intentionally hardcoded here (not the runtime provider config) so
 // the script has zero dependency on Supabase / AsyncStorage. Update if the
 // provider domain moves — the health check will tell you when that happens.
-const HDFILM_BASE = "https://www.hdfilmcehennemi.nl";
+const HDFILM_BASE = "https://www.hdfilmcehennemi.is";
 const HDFILM_REFERER = `${HDFILM_BASE}/`;
 
 const SERVICE_PATH = path.join(

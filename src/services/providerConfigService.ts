@@ -92,17 +92,17 @@ const HARDCODED_FALLBACK: ProviderConfigMap = {
     // 2026-11-12: 2148 → 2149. 2026-11-19: 2149 → 2150. 2026-11-26: 2150 → 2161
     // (the site came back from its 11-21 outage eleven numbers on). 2026-11-27: 2161 → 2162.
     // 2026-12-04: 2162 → 2164 (through 2163). 2026-12-07: 2164 → 2165. 2026-12-18: 2165 → 2168.
-    baseUrl: "https://dizipal2168.com",
-    referer: "https://dizipal2168.com/",
+    // 2026-12-24: 2168 → 2169.
+    baseUrl: "https://dizipal2169.com",
+    referer: "https://dizipal2169.com/",
   },
   dizibal: {
-    // dizibal.org (was .com until 2026-09; .com still 301s here) — Turkish
-    // content platform with a clean REST API; the m3u8 CDN it serves
-    // (uk-traffic-076 / cdn77 family) is reachable from Azerbaijani ISPs that
-    // blocked cloudnestra / embed.su. Bot rotates this when dizibal cycles
-    // its base URL.
-    baseUrl: "https://dizibal.org",
-    referer: "https://dizibal.org/",
+    // dizibal.icu since 2026-12-24 (.com until 2026-09, then .org). The move
+    // left no redirect: .org's origin stopped answering (Cloudflare 522) and
+    // the site carried on here, the same pages and the same player. The bot
+    // rotates this when Dizibal moves again (/set_dizibal).
+    baseUrl: "https://dizibal.icu",
+    referer: "https://dizibal.icu/",
   },
   kultfilmler: {
     baseUrl: "https://kultfilmler.net",
@@ -115,11 +115,18 @@ const HARDCODED_FALLBACK: ProviderConfigMap = {
  * listed here — its rotation is a monotonically increasing digit suffix, so it
  * is handled by `normaliseDizipalBaseUrl` instead of an enumeration nobody
  * remembers to extend.
+ *
+ * A published row (or a phone's cached copy of it) still naming one of these
+ * is read as the live host, so a move the bot has not been told about yet does
+ * not take the provider down: dizibal.org was dead for two days (2026-12-24 to
+ * 12-26, no Dizibal play at all) while the row still pointed at it.
  */
 const STALE_PROVIDER_BASE_URLS: Partial<Record<keyof ProviderConfigMap, Record<string, ProviderEntry>>> = {
   dizibal: {
     "https://dizibal.com": HARDCODED_FALLBACK.dizibal,
     "https://www.dizibal.com": HARDCODED_FALLBACK.dizibal,
+    "https://dizibal.org": HARDCODED_FALLBACK.dizibal,
+    "https://www.dizibal.org": HARDCODED_FALLBACK.dizibal,
   },
 };
 
@@ -370,6 +377,13 @@ export function __resetProviderConfigsForTests(): void {
   _observed = {};
   _observedLoaded = true;
   _initialised = false;
+}
+
+/** Test seam — a published (or cached) row set, read the way the app reads it. */
+export function __readPublishedForTests(
+  published: Record<string, { baseUrl: string; referer: string }>
+): ProviderConfigMap {
+  return mergeWithFallback(published);
 }
 
 /** Test seam — installs a published config exactly as a remote fetch would. */

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   __adoptBaselineForTests,
+  __readPublishedForTests,
   __resetProviderConfigsForTests,
   getProviderConfig,
   normaliseDizipalBaseUrl,
@@ -17,7 +18,7 @@ import {
 (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
 
 const HDFILM = { baseUrl: "https://www.hdfilmcehennemi.is", referer: "https://www.hdfilmcehennemi.is/" };
-const DIZIBAL = { baseUrl: "https://dizibal.org", referer: "https://dizibal.org/" };
+const DIZIBAL = { baseUrl: "https://dizibal.icu", referer: "https://dizibal.icu/" };
 const KULTFILMLER = { baseUrl: "https://kultfilmler.net", referer: "https://kultfilmler.net/" };
 
 function baseline(dizipalBaseUrl: string): ProviderConfigMap {
@@ -95,7 +96,25 @@ test("self-heal refuses foreign origins and never pins backwards", () => {
   assert.equal(getProviderConfig("dizipal").baseUrl, "https://dizipal9996.com");
 });
 
-test("dizibal.com is mapped forward to the live .org host", () => {
+test("a published Dizibal row still naming a dead address is read as the live one", () => {
+  // 2026-12-24: dizibal.org's origin stopped answering and the site carried on
+  // at dizibal.icu with no redirect. The row said .org for two more days.
+  for (const stale of ["https://dizibal.org", "https://www.dizibal.org/", "https://dizibal.com"]) {
+    const read = __readPublishedForTests({
+      hdfilm: { ...HDFILM },
+      dizipal: { baseUrl: "https://dizipal9995.com", referer: "https://dizipal9995.com/" },
+      dizibal: { baseUrl: stale, referer: `${stale.replace(/\/+$/, "")}/` },
+    });
+    assert.deepEqual(read.dizibal, DIZIBAL, stale);
+  }
+  // An address the owner publishes later is taken as it is.
+  const moved = __readPublishedForTests({
+    dizibal: { baseUrl: "https://dizibal.example", referer: "https://dizibal.example/" },
+  });
+  assert.equal(moved.dizibal.baseUrl, "https://dizibal.example");
+});
+
+test("an observed Dizibal origin of the same family is adopted", () => {
   __resetProviderConfigsForTests();
   __adoptBaselineForTests({
     hdfilm: { ...HDFILM },
@@ -103,10 +122,10 @@ test("dizibal.com is mapped forward to the live .org host", () => {
     dizibal: { ...DIZIBAL },
     kultfilmler: { ...KULTFILMLER },
   });
-  // The self-heal path accepts .org for .com because both are the dizibal
+  // The self-heal path accepts another dizibal host because both are the same
   // family; the published-config path is covered by STALE_PROVIDER_BASE_URLS.
-  recordObservedBaseUrl("dizibal", "https://dizibal.org/api/series");
-  assert.equal(getProviderConfig("dizibal").baseUrl, "https://dizibal.org");
+  recordObservedBaseUrl("dizibal", "https://dizibal.net/api/series");
+  assert.equal(getProviderConfig("dizibal").baseUrl, "https://dizibal.net");
 });
 
 test("the shipped Dizipal fallback is not behind the last observed live domain", () => {

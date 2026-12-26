@@ -26,7 +26,7 @@ import {
 } from "./src/components/common/LaunchSplash";
 import { WebSessionBridge } from "./src/components/common/WebSessionBridge";
 import { hdfilmSession } from "./src/services/hdfilmSession";
-import { kultfilmlerSession } from "./src/services/kultfilmlerSession";
+import { KULTFILMLER_LAUNCH_WARM_DELAY_MS, kultfilmlerSession } from "./src/services/kultfilmlerSession";
 import { LiveOpsHost } from "./src/components/common/LiveOpsHost";
 import { AuthProvider, useAuth } from "./src/context/AuthContext";
 import { UserDataSyncProvider, useUserDataSync } from "./src/context/UserDataSyncContext";
@@ -642,7 +642,7 @@ function AppShell() {
           onError={handleStartupError}
         >
           {/* Before the navigator, so the app's screens draw over it. */}
-          <WebSessionBridge session={kultfilmlerSession} />
+          <WebSessionBridge session={kultfilmlerSession} warmAfterMountMs={KULTFILMLER_LAUNCH_WARM_DELAY_MS} />
           <WebSessionBridge session={hdfilmSession} />
           <NavigationContainer ref={navigationRef} theme={navigationTheme} linking={watchTogetherLinking}>
             <Navigation />

@@ -219,6 +219,41 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   records it as the observed base URL and reopens the session there (`hdfilm_session`
   `moved`, at most two moves per opening). Shipped fallback and the session's initial
   origin are `.is`.
+- **Dizibal moved to dizibal.icu (2026-12-26).** From 2026-12-24 about 16:00 UTC
+  `dizibal.org` answered Cloudflare's 522 (origin down; it takes 19s, so the app saw its own
+  5s timeout: `db:miss/50xx`), and no Dizibal play was recorded for two days, where it had
+  been 22-36 a day. The site had moved to `dizibal.icu` with no redirect: same pages, same
+  player (`pilavyerplay.top`, whose stream token names `dizibal.icu` as its origin). Found
+  through a web search for the site's name, not from the old address. The shipped fallback is
+  `.icu`, and a published or cached row still naming `dizibal.org` is read as it
+  (`STALE_PROVIDER_BASE_URLS`), so the app did not wait for `/set_dizibal`. The search answer
+  changed with it: items are `{ title, alt, url, year, badge }` (`alt` the English name,
+  `year` a number) and anime has its own `anime` list; `rankDizibalSuggestions` reads both
+  shapes, and `alt` settles a Turkish listing without opening its page. `direct` MP4s
+  (`/video/bolum/{id}`, the anime films) answer 413 to HEAD, to a plain GET and to
+  `Range: bytes=0-`, 206 only to a bounded range: the native player cannot play them, the
+  HEAD probe fails, and they are "not found" on Dizibal for now.
+- **A settled outage is probed once (2026-12-26).** With Dizibal dead, each time its
+  breaker's cooldown ended the probe was two 5s timeouts in two resolver passes: "Not
+  available" took a median 10.0s on 12-25 (4-6s the week before). A host in a settled outage
+  (`isSettledOutage`) now reopens its breaker on one more unanswered request, and that
+  request is not counted as a transient failure, so it does not start a second pass
+  (`isProbeOfSettledOutage`). A first outage still takes two silent requests.
+- **Kült Filmler's cold start (2026-12-26).** Reported as "Sentimental Value was on Kült
+  Filmler and now says Not available". The site was fine (search, page, FirePlayer and
+  playlist all answered). On phones the challenge takes a median 10.5s and over 15s for a
+  quarter (239 cold sessions, three weeks), the session was warmed only 1.5s into a detail
+  page, and the tier waits 10s: the first Watch answered "Not available" and the second
+  played (`kf:miss/10010`, then `kf:hit/2344` three minutes later). Passes also kept arriving
+  right up to the 20s challenge limit (24 in its last two seconds; 134 timeouts still on the
+  challenge page in ten days), and a timeout rests the provider 3-30 min. Now the session is
+  warmed 5s after the app shell mounts (`KULTFILMLER_LAUNCH_WARM_DELAY_MS`,
+  `WebSessionBridge` `warmAfterMountMs`) as well as from detail pages, and the challenge gets
+  30s. The tier's 10s limit is unchanged.
+- **HDFilm `nobutton` was trailers (2026-12-26).** The `page:web:nobutton` reads of 12-24/25
+  were episodes HDFilm lists before release: the page's only player is
+  `<iframe class="youtube">`. Those now read `page:web:trailer`; `nobutton` is left for a
+  page with neither, which would mean the page changed.
 - **Dizipal's slow answer, handled (2026-12-24).** On dizipal2168 (since 12-18; floor 2165 →
   2168) `/ajax-player-config` takes 3-5s from a fast line and more on a phone. At the 6s
   timeout the app gave up, rendered the page again and gave up again, running out the
@@ -512,9 +547,10 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
 - Dizipal's rotation is announced by the **old domains**, which 301 to the live one (on
   2026-11-26: 2149 → 2150 → 2161). "Some higher `dizipalN.com` answers" is not the signal
   (see the clone band above).
-- **Dizibal** rebuilt its site in Sept 2026 (Laravel); the old `/api/*` JSON routes all 404.
-  The resolver now follows the browser: `/ara/oneri?q=` (JSON search; Turkish titles, but it
-  matches English names too; no TMDB ids, so the year from `meta` must fit) → the movie page or
+- **Dizibal** (dizibal.icu since 2026-12-24; .org before, .com until 2026-09) rebuilt its site
+  in Sept 2026 (Laravel); the old `/api/*` JSON routes all 404.
+  The resolver now follows the browser: `/ara/oneri?q=` (JSON search; Turkish titles with the
+  English one in `alt`, and it matches either; no TMDB ids, so the `year` must fit) → the movie page or
   `{series|anime url}/season/S/episode/E` (anime films are anime entries, episode 1×1) → the
   player box. `embed`: `https://{player host}/assets/js/s.php?s={data-pv}` with the Dizibal
   origin as `Referer` (403 otherwise) → `window.__PLAYER__` → AES-128 HLS `stream` + WebVTT
@@ -537,9 +573,10 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   is now a 360×640 viewport at opacity 0.01, mounted beneath the navigator. Detail screens
   warm the session once they have been open 1.5s (`scheduleKultfilmlerWarm`; started on mount,
   the challenge's script ran during every detail page's entrance, and for pages merely skimmed
-  past), so the challenge is usually done before Watch. The session closes 3 min after its last
+  past), and since 2026-12-26 the app shell warms it 5s after mounting, because a phone needs
+  a median 10.5s for the challenge and Watch comes sooner than that. The session closes 3 min after its last
   use; a reopened WebView keeps its clearance cookie and is ready in ~1s. A challenge not passed
-  in 20s puts the provider aside for 3 min (no second resolver pass for it; Retry lifts it); one still running when the tier's
+  in 30s (20s until 2026-12-26) puts the provider aside for 3 min (no second resolver pass for it; Retry lifts it); one still running when the tier's
   10s budget ends (14s until 2026-12-06) is answered without Kült Filmler, and the session is left to finish for the next ask; a lapsed clearance
   mid-session reloads and retries once. Worker egress is challenged too (checked with
   `wrangler dev --remote`), so a server-side proxy is no way round it. Telemetry:

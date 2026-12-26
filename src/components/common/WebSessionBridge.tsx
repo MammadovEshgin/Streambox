@@ -9,7 +9,14 @@ import type { WebSession } from "../../services/webSession";
  * Cloudflare challenge (see webSession). Renders nothing until the resolver
  * asks the site for something, and unmounts after a quiet spell.
  */
-export function WebSessionBridge({ session }: { session: WebSession }) {
+export function WebSessionBridge({
+  session,
+  warmAfterMountMs,
+}: {
+  session: WebSession;
+  /** Open the session this long after mounting, ahead of the first request. */
+  warmAfterMountMs?: number;
+}) {
   // `generation` changes when the session wants a fresh WebView in place of one
   // that stopped answering (its process was killed, say).
   const [{ open, generation }, setState] = useState({ open: false, generation: 0 });
@@ -18,6 +25,11 @@ export function WebSessionBridge({ session }: { session: WebSession }) {
   useEffect(
     () => session.subscribe((isOpen, nextGeneration) => setState({ open: isOpen, generation: nextGeneration })),
     [session]
+  );
+
+  useEffect(
+    () => (warmAfterMountMs === undefined ? undefined : session.scheduleWarm(warmAfterMountMs)),
+    [session, warmAfterMountMs]
   );
 
   useEffect(() => {

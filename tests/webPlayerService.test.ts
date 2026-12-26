@@ -364,29 +364,61 @@ const dizibalTitlePage = (type: "Movie" | "TVSeries", name: string, alternateNam
 
 test("Dizibal suggestions: year rules out a same-named title, exact names rank first", () => {
   const response = dizibalSuggest(
-    [{ title: "Criminal Minds Movie", url: "https://dizibal.org/movie/cm", meta: "Film · 2005" }],
+    [{ title: "Criminal Minds Movie", url: "https://dizibal.icu/movie/cm", meta: "Film · 2005" }],
     [
-      { title: "Criminal: Birleşik Krallık", url: "https://dizibal.org/series/criminal-birlesik-krallik", meta: "Dizi · 2019" },
-      { title: "Criminal Minds: Beyond Borders", url: "https://dizibal.org/series/cm-bb", meta: "Dizi · 2016" },
-      { title: "Criminal Minds", url: "https://dizibal.org/series/criminal-minds", meta: "Dizi · 2005" },
+      { title: "Criminal: Birleşik Krallık", url: "https://dizibal.icu/series/criminal-birlesik-krallik", meta: "Dizi · 2019" },
+      { title: "Criminal Minds: Beyond Borders", url: "https://dizibal.icu/series/cm-bb", meta: "Dizi · 2016" },
+      { title: "Criminal Minds", url: "https://dizibal.icu/series/criminal-minds", meta: "Dizi · 2005" },
     ],
   );
   const ranked = __internal.rankDizibalSuggestions(response, { mediaType: "tv", title: "Criminal Minds", year: "2005" });
   // A tv request never considers films; other years are not candidates at all.
-  assert.deepEqual(ranked.map((c) => c.url), ["https://dizibal.org/series/criminal-minds"]);
+  assert.deepEqual(ranked.map((c) => c.url), ["https://dizibal.icu/series/criminal-minds"]);
   assert.equal(ranked[0].titleScore, 100);
 });
 
 test("Dizibal suggestions: a movie request also sees anime films, which are listed as anime series", () => {
   const response = dizibalSuggest([], [
-    { title: "Jujutsu Kaisen", url: "https://dizibal.org/anime/jujutsu-kaisen", meta: "Anime · 2020" },
-    { title: "Jujutsu Kaisen 0 Movie", url: "https://dizibal.org/anime/jujutsu-kaisen-0-movie", meta: "Anime · 2021" },
-    { title: "Some Show", url: "https://dizibal.org/series/some-show", meta: "Dizi · 2021" },
+    { title: "Jujutsu Kaisen", url: "https://dizibal.icu/anime/jujutsu-kaisen", meta: "Anime · 2020" },
+    { title: "Jujutsu Kaisen 0 Movie", url: "https://dizibal.icu/anime/jujutsu-kaisen-0-movie", meta: "Anime · 2021" },
+    { title: "Some Show", url: "https://dizibal.icu/series/some-show", meta: "Dizi · 2021" },
   ]);
   const ranked = __internal.rankDizibalSuggestions(response, { mediaType: "movie", title: "Jujutsu Kaisen 0", year: "2021" });
-  assert.equal(ranked[0].url, "https://dizibal.org/anime/jujutsu-kaisen-0-movie");
+  assert.equal(ranked[0].url, "https://dizibal.icu/anime/jujutsu-kaisen-0-movie");
   assert.ok(ranked[0].titleScore >= 70);
   assert.equal(ranked.some((c) => c.url.includes("/series/")), false, "live-action series are never films");
+});
+
+test("Dizibal suggestions, the 2026-12 answer: `alt` names a Turkish listing, anime has its own list, year is a number", () => {
+  const response = {
+    mode: "exact",
+    movies: [
+      { id: 3327, type: "movie", title: "Başlangıç", alt: "Inception", url: "https://dizibal.icu/movie/baslangic", year: 2010, badge: "Film", exact: true },
+      { id: 9, type: "movie", title: "Başlangıç", alt: "Inception", url: "https://dizibal.icu/movie/baslangic-1999", year: 1999, badge: "Film" },
+    ],
+    series: [{ id: 5, type: "series", title: "Some Show", alt: null, url: "https://dizibal.icu/series/some-show", year: 2021, badge: "Dizi" }],
+    anime: [
+      { id: 17, type: "anime", title: "Jujutsu Kaisen 0 Movie", alt: null, url: "https://dizibal.icu/anime/jujutsu-kaisen-0-movie", year: 2021, badge: "Anime" },
+    ],
+  };
+
+  // The English name is in the listing: no page has to be opened to know.
+  const film = __internal.rankDizibalSuggestions(response, { mediaType: "movie", title: "Inception", year: "2010" });
+  assert.deepEqual(film.map((c) => c.url), ["https://dizibal.icu/movie/baslangic"], "the 1999 namesake is not a candidate");
+  assert.equal(film[0].titleScore, 100);
+  assert.equal(film[0].year, "2010");
+
+  // Anime sits in its own list now; an anime film is still found for a movie request.
+  const animeFilm = __internal.rankDizibalSuggestions(response, { mediaType: "movie", title: "Jujutsu Kaisen 0", year: "2021" });
+  assert.equal(animeFilm[0].url, "https://dizibal.icu/anime/jujutsu-kaisen-0-movie");
+  assert.equal(animeFilm.some((c) => c.url.includes("/series/")), false);
+
+  // …and an anime series for a tv request.
+  const animeSeries = __internal.rankDizibalSuggestions(
+    { movies: [], series: [], anime: [{ title: "Naruto", alt: null, url: "https://dizibal.icu/anime/naruto", year: 2002 }] },
+    { mediaType: "tv", title: "Naruto", year: "2002" },
+  );
+  assert.deepEqual(animeSeries.map((c) => c.url), ["https://dizibal.icu/anime/naruto"]);
 });
 
 test("Dizibal page parsers read the title identity, the player box and the player config", () => {
@@ -400,8 +432,8 @@ test("Dizibal page parsers read the title identity, the player box and the playe
   });
   assert.deepEqual(
     __internal.extractDizibalPlayerBox(`<div data-player data-player-type="direct"><video playsinline controls crossorigin
-      data-src="https://dizibal.org/video/bolum/181" poster="x.webp"></video></div>`),
-    { type: "direct", src: "https://dizibal.org/video/bolum/181" },
+      data-src="https://dizibal.icu/video/bolum/181" poster="x.webp"></video></div>`),
+    { type: "direct", src: "https://dizibal.icu/video/bolum/181" },
   );
   assert.deepEqual(__internal.extractDizibalPlayerBox(`<div data-player data-player-type="none"></div>`), { type: "none" });
 
@@ -425,9 +457,9 @@ test("Dizibal resolver: search → episode page → origin-locked player config 
   axios.get = (async (url: string, config: any) => {
     calls.push({ url, config });
     if (url.endsWith("/ara/oneri")) {
-      return { data: dizibalSuggest([], [{ title: "Criminal Minds", url: "https://dizibal.org/series/criminal-minds", meta: "Dizi · 2005" }]) };
+      return { data: dizibalSuggest([], [{ title: "Criminal Minds", url: "https://dizibal.icu/series/criminal-minds", meta: "Dizi · 2005" }]) };
     }
-    if (url === "https://dizibal.org/series/criminal-minds/season/1/episode/1") return { data: dizibalEmbedPage("qYgBz2") };
+    if (url === "https://dizibal.icu/series/criminal-minds/season/1/episode/1") return { data: dizibalEmbedPage("qYgBz2") };
     if (url === "https://pilavyerplay.top/assets/js/s.php?s=qYgBz2") {
       return { data: dizibalPlayerPage("https://pilavyerplay.top/api/stream.php?v=b0ef&token=t", [
         { lang: "tr", label: "Türkçe Altyazı", src: "https://pilavyerplay.top/api/sub.php?sid=a" },
@@ -447,7 +479,7 @@ test("Dizibal resolver: search → episode page → origin-locked player config 
     assert.deepEqual(result.subtitles, [{ url: "https://pilavyerplay.top/api/sub.php?sid=a", label: "Türkçe Altyazı", lang: "tr" }]);
     // s.php answers 403 "Erişim engellendi" unless the Referer is the Dizibal origin.
     const player = calls.find((call) => call.url.includes("/s.php"));
-    assert.equal(player?.config.headers.Referer, "https://dizibal.org/");
+    assert.equal(player?.config.headers.Referer, "https://dizibal.icu/");
     assert.equal(calls.find((call) => call.url.endsWith("/ara/oneri"))?.config.params.q, "Criminal Minds");
     // The retired JSON API must never be called again.
     assert.equal(calls.some((call) => call.url.includes("/api/")), false);
@@ -466,16 +498,16 @@ test("Dizibal resolver confirms a Turkish-titled film by its page's English name
   axios.get = (async (url: string) => {
     if (url.endsWith("/ara/oneri")) {
       return { data: dizibalSuggest([
-        { title: "Siyah Kuğu 2", url: "https://dizibal.org/movie/siyah-kugu-2", meta: "Film · 2025" },
-        { title: "Siyah Telefon 2", url: "https://dizibal.org/movie/siyah-telefon-2", meta: "Film · 2025" },
-        { title: "Siyah Telefon", url: "https://dizibal.org/movie/siyah-telefon", meta: "Film · 2021" },
+        { title: "Siyah Kuğu 2", url: "https://dizibal.icu/movie/siyah-kugu-2", meta: "Film · 2025" },
+        { title: "Siyah Telefon 2", url: "https://dizibal.icu/movie/siyah-telefon-2", meta: "Film · 2025" },
+        { title: "Siyah Telefon", url: "https://dizibal.icu/movie/siyah-telefon", meta: "Film · 2021" },
       ]) };
     }
-    if (url === "https://dizibal.org/movie/siyah-kugu-2") {
+    if (url === "https://dizibal.icu/movie/siyah-kugu-2") {
       pages.push(url);
       return { data: dizibalTitlePage("Movie", "Siyah Kuğu 2", "Black Swan 2") + dizibalEmbedPage("wrong") };
     }
-    if (url === "https://dizibal.org/movie/siyah-telefon-2") {
+    if (url === "https://dizibal.icu/movie/siyah-telefon-2") {
       pages.push(url);
       return { data: dizibalTitlePage("Movie", "Siyah Telefon 2", "Black Phone 2") + dizibalEmbedPage("MKM4") };
     }
@@ -489,7 +521,7 @@ test("Dizibal resolver confirms a Turkish-titled film by its page's English name
     // The decoy page is opened and rejected by its English name; the 2021 film
     // is out of year tolerance and never opened; the matched page is reused as
     // the watch page instead of being fetched twice.
-    assert.deepEqual(pages, ["https://dizibal.org/movie/siyah-kugu-2", "https://dizibal.org/movie/siyah-telefon-2"]);
+    assert.deepEqual(pages, ["https://dizibal.icu/movie/siyah-kugu-2", "https://dizibal.icu/movie/siyah-telefon-2"]);
   } finally {
     axios.get = originalGet;
     (globalThis as any).__DEV__ = originalDev;
@@ -662,9 +694,9 @@ test("a failed HDFilm stream is replaced by another provider's native stream, ne
   axios.get = (async (url: string) => {
     if (url.includes("dizipal")) throw new Error("dizipal unreachable");
     if (url.endsWith("/ara/oneri")) {
-      return { data: dizibalSuggest([], [{ title: "The Boys", url: "https://dizibal.org/series/the-boys", meta: "Dizi · 2019" }]) };
+      return { data: dizibalSuggest([], [{ title: "The Boys", url: "https://dizibal.icu/series/the-boys", meta: "Dizi · 2019" }]) };
     }
-    if (url === "https://dizibal.org/series/the-boys/season/1/episode/4") return { data: dizibalEmbedPage("tb14") };
+    if (url === "https://dizibal.icu/series/the-boys/season/1/episode/4") return { data: dizibalEmbedPage("tb14") };
     if (url.endsWith("/s.php?s=tb14")) return { data: dizibalPlayerPage("https://cdn.example/master.m3u8") };
     throw new Error(`Unexpected URL: ${url}`);
   }) as typeof axios.get;
@@ -693,16 +725,16 @@ test("Dizibal anime plays its direct MP4 — only when the source answers", asyn
 
   axios.get = (async (url: string) => {
     if (url.endsWith("/ara/oneri")) {
-      return { data: dizibalSuggest([], [{ title: "Naruto", url: "https://dizibal.org/anime/naruto", meta: "Anime · 2002" }]) };
+      return { data: dizibalSuggest([], [{ title: "Naruto", url: "https://dizibal.icu/anime/naruto", meta: "Anime · 2002" }]) };
     }
-    if (url === "https://dizibal.org/anime/naruto/season/1/episode/1") {
-      return { data: `<div data-player data-player-type="direct"><video playsinline data-src="https://dizibal.org/video/bolum/230"></video></div>` };
+    if (url === "https://dizibal.icu/anime/naruto/season/1/episode/1") {
+      return { data: `<div data-player data-player-type="direct"><video playsinline data-src="https://dizibal.icu/video/bolum/230"></video></div>` };
     }
     throw new Error(`Unexpected URL: ${url}`);
   }) as typeof axios.get;
   let sourceLive = true;
   axios.head = (async (url: string) => {
-    assert.equal(url, "https://dizibal.org/video/bolum/230");
+    assert.equal(url, "https://dizibal.icu/video/bolum/230");
     if (!sourceLive) throw Object.assign(new Error("Request failed with status code 502"), { response: { status: 502 } });
     return { status: 200, data: "" };
   }) as typeof axios.head;
@@ -712,8 +744,8 @@ test("Dizibal anime plays its direct MP4 — only when the source answers", asyn
     const result = await resolveDirectWebPlayerFallback(request);
     assert.equal(result.source, "direct");
     assert.equal(result.streamType, "mp4");
-    assert.equal(result.streamUrl, "https://dizibal.org/video/bolum/230");
-    assert.equal(result.referer, "https://dizibal.org/");
+    assert.equal(result.streamUrl, "https://dizibal.icu/video/bolum/230");
+    assert.equal(result.referer, "https://dizibal.icu/");
 
     // Some /video/bolum ids 502 upstream: no dead stream is handed to the player.
     sourceLive = false;
@@ -1790,7 +1822,7 @@ test("an HTTP answer — even a 404 — keeps a provider in play", async () => {
 
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      await assert.rejects(() => __internal.providerGet("Dizibal", "https://dizibal.org/ara/oneri", {}));
+      await assert.rejects(() => __internal.providerGet("Dizibal", "https://dizibal.icu/ara/oneri", {}));
     }
     assert.equal(calls, 3, "the 404 proves the host is alive, so the strike before it is forgotten");
     assert.equal(__internal.isProviderSkipped("Dizibal"), false);
@@ -1819,11 +1851,11 @@ test("a dead provider no longer eats the budget of the one carrying the title", 
     if (url.endsWith("/ara/oneri")) {
       return {
         data: dizibalSuggest([
-          { title: "Yıldız Savaşları: Yeni Umut", url: "https://dizibal.org/movie/yildiz-savaslari-yeni-umut", meta: "Film · 1977" },
+          { title: "Yıldız Savaşları: Yeni Umut", url: "https://dizibal.icu/movie/yildiz-savaslari-yeni-umut", meta: "Film · 1977" },
         ]),
       };
     }
-    if (url === "https://dizibal.org/movie/yildiz-savaslari-yeni-umut") {
+    if (url === "https://dizibal.icu/movie/yildiz-savaslari-yeni-umut") {
       return { data: dizibalTitlePage("Movie", "Yıldız Savaşları: Yeni Umut", "Star Wars") + dizibalEmbedPage("sw4") };
     }
     if (url.endsWith("/s.php?s=sw4")) {

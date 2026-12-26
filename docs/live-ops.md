@@ -211,7 +211,7 @@ order by 1 desc, 5 desc;
 ```
 
 Kült Filmler sessions: whether devices' hidden WebView gets past the site's Cloudflare
-challenge (`ready`, with how long it took) or not: `challenge_timeout` after 20s, `blocked` at once
+challenge (`ready`, with how long it took) or not: `challenge_timeout` after 30s (20s until 2026-12-26), `blocked` at once
 when Cloudflare's block page ("Attention Required!") comes up instead of a challenge, or
 `load_error` at once when the WebView can't load the page (with the WebView's `error`). Each
 sets the provider aside for 3 minutes, or until the viewer presses Retry; since 2026-11-29 each
@@ -264,7 +264,8 @@ from film and series detail pages). The events, and how to read them:
   `web` (the session); the outcome is an HTTP status, `cf` (Cloudflare's challenge), `app` or
   `403app` (HDFilm's app-block page), `timeout`, `unavailable` (the session is resting after
   a failed challenge), `skipped` (the breaker), `ok-xrw`, or, since 2026-12-24, a step that
-  answered with nothing to use: `page:web:nobutton` (no source button), `video:web:noplayer`,
+  answered with nothing to use: `page:web:trailer` (only a trailer: not released on HDFilm
+  yet), `page:web:nobutton` (no source button and no trailer), `video:web:noplayer`,
   `video:web:offsite` (the source leads off the site) and `gate:web:nostream` (the player
   page decoded to nothing). `page:native:cf` and
   `embed:native:404` appear on healthy plays: the first native try is always challenged, and

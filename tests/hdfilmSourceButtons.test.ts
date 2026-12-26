@@ -205,3 +205,16 @@ test("a page that still names its player is read as before, without asking a but
     reset();
   }
 });
+
+// 2026-12-25: nine resolves read `page:web:nobutton` while other titles played.
+// The pages were episodes HDFilm lists before they are out (Harry Potter 1x8):
+// a YouTube trailer where the player would be, and no source button.
+test("a page with only a trailer is told apart from a page with no button", () => {
+  const trailerPage = [
+    '<div class="video-container" aria-label="Player" hidden>',
+    '<iframe class="youtube" data-src="https://youtube.com/embed/nB3olreZGsE" scrolling="no" allowfullscreen="true"></iframe></div>',
+  ].join("\n");
+  assert.deepEqual(__internal.readHdFilmSourceButtons(trailerPage), []);
+  assert.equal(__internal.describeButtonlessHdFilmPage(trailerPage), "trailer");
+  assert.equal(__internal.describeButtonlessHdFilmPage(filmPage("")), "nobutton");
+});

@@ -11,8 +11,10 @@ import {
   handleKultfilmlerMessage,
   isKultfilmlerNavigationAllowed,
   isKultfilmlerSessionOpening,
+  KULTFILMLER_LAUNCH_WARM_DELAY_MS,
   KULTFILMLER_PAGE_PROBE,
   KULTFILMLER_WARM_DELAY_MS,
+  kultfilmlerSession,
   kultfilmlerSessionUrl,
   liftKultfilmlerCooldown,
   scheduleKultfilmlerWarm,
@@ -106,8 +108,8 @@ test("a challenge the device can't pass fails the queue and is not retried for a
     const { opened } = openFakeBridge();
     const pending = fetchKultfilmlerText("https://kultfilmler.net/a/");
     handleKultfilmlerMessage(JSON.stringify({ kf: "page", ready: false, title: "Just a moment...", visibility: "visible", challengeFrame: true }));
-    mock.timers.tick(19_999);
-    assert.equal(isKultfilmlerSessionOpening(), true, "a phone gets 20s for the challenge");
+    mock.timers.tick(29_999);
+    assert.equal(isKultfilmlerSessionOpening(), true, "a phone gets 30s for the challenge");
     mock.timers.tick(1);
     assert.deepEqual(await pending, { ok: false, reason: "unavailable" }, "not worth a second resolver pass");
     assert.equal(opened.at(-1), false, "the WebView is let go");
@@ -177,10 +179,10 @@ test("a detail page warms only once it has been open a moment, and leaving cance
   }
 });
 
-test("Cloudflare's block page or a failed load gives up at once instead of after 20s", async () => {
+test("Cloudflare's block page or a failed load gives up at once instead of after 30s", async () => {
   // 2026-11-06/07: phones on some networks got "Attention Required! |
   // Cloudflare" (a block, no challenge to pass) or never loaded the page at
-  // all, and each play waited out the full 20s before "Not available".
+  // all, and each play waited out the whole challenge budget before "Not available".
   __resetKultfilmlerSessionForTests();
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   try {
@@ -229,7 +231,7 @@ test("Retry lifts the cooldown of a challenge that stalled", async () => {
   try {
     const { opened } = openFakeBridge();
     const pending = fetchKultfilmlerText("https://kultfilmler.net/a/");
-    mock.timers.tick(20_000);
+    mock.timers.tick(30_000);
     assert.deepEqual(await pending, { ok: false, reason: "unavailable" });
     assert.deepEqual(await fetchKultfilmlerText("https://kultfilmler.net/b/"), { ok: false, reason: "unavailable" });
 
@@ -393,4 +395,31 @@ test("an ok.ru embed's HLS manifest is read from its data-options", () => {
 test("a FirePlayer embed's IMDb id is read when it names one", () => {
   assert.equal(__internal.readFirePlayerImdbId("FirePlayer|a6ea84|skin|tt0364569|displaytitle"), "tt0364569");
   assert.equal(__internal.readFirePlayerImdbId("FirePlayer|a6ea84|skin"), null);
+});
+
+// A phone passes the challenge in a median 10.5s (239 cold sessions to
+// 2026-12-26), the resolver gives this provider 10s, and warming began only on
+// a detail page: a film only Kült Filmler has answered "Not available" on the
+// first tap and played on the second ("Sentimental Value", 2026-12-26).
+test("the session is warmed when the app opens, not only from a detail page", () => {
+  const read = (file: string) => readFileSync(join(process.cwd(), file), "utf8");
+  assert.ok(KULTFILMLER_LAUNCH_WARM_DELAY_MS >= 3_000, "after the home screen has drawn");
+  assert.match(read("App.tsx"), /<WebSessionBridge session=\{kultfilmlerSession\} warmAfterMountMs=\{KULTFILMLER_LAUNCH_WARM_DELAY_MS\} \/>/);
+  assert.match(read("src/components/common/WebSessionBridge.tsx"), /session\.scheduleWarm\(warmAfterMountMs\)/);
+
+  __resetKultfilmlerSessionForTests();
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const { opened } = openFakeBridge();
+    const cancel = kultfilmlerSession.scheduleWarm(KULTFILMLER_LAUNCH_WARM_DELAY_MS);
+    mock.timers.tick(KULTFILMLER_LAUNCH_WARM_DELAY_MS - 1);
+    assert.notEqual(opened.at(-1), true, "not during launch");
+    mock.timers.tick(1);
+    assert.equal(opened.at(-1), true, "the challenge starts with no title open");
+    assert.equal(isKultfilmlerSessionOpening(), true);
+    cancel();
+  } finally {
+    mock.timers.reset();
+    __resetKultfilmlerSessionForTests();
+  }
 });

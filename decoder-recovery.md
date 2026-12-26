@@ -37,7 +37,10 @@ provider answered on every play. Run the queries in `docs/live-ops.md`
 | `hd:no_match` for titles HDFilm lists | Search or title matching | Search by hand (see "Failure modes") |
 | `hd:no_player` | HDFilm's page for that title has no video | Nothing: they removed it |
 | No `dizipal` plays; `dp:miss` everywhere | Dizipal moved, or its player chain changed, or it is down | "Dizipal" below |
-| No `dizibal` plays | Dizibal changed or is down | "Dizibal" below |
+| No `dizibal` plays; `db:miss/50xx` everywhere | Dizibal moved (the old address just stops answering), changed, or is down | "Dizibal" below |
+| `page:web:trailer` in `hdReads` | HDFilm lists that episode or film before it is out: the page has only a trailer | Nothing |
+| `page:web:nobutton` in `hdReads` | A page with no source button and no trailer: HDFilm's page changed | "HDFilm" below; capture a page in a browser |
+| `kf:miss/10000` then a play on the next try | Kült Filmler's challenge was still running at the tier's 10s | Expected on a cold start within seconds of launch; the session is warmed at launch since 2026-12-26 |
 | `hdfilm_session` `ready` with an empty `title`, or `moved` rows | HDFilm's address redirects to a new one | The app follows it (`onSiteMoved`); ask the owner to update the `hdfilm` row in `provider_configs`, there is no bot command for it |
 | `dp:miss` at about 12000 with `passes: 1` | Dizipal's tier ran out its limit: its player answer is slower than the app waits | "Dizipal finds the title but nothing plays" below |
 | `kultfilmler_session` `challenge_timeout` / `blocked` | Cloudflare does not let that phone's WebView in | Nothing: per network. The session rests longer after each failure in a row (3 → 30 min) |
@@ -367,18 +370,27 @@ not reintroduce them. Walk it by hand from a residential connection (the site
 IP-bans datacenters, so the Worker can't):
 
 ```powershell
-curl.exe -s -H "Accept: application/json" "https://dizibal.org/ara/oneri?q=criminal%20minds"
-curl.exe -s "https://dizibal.org/series/criminal-minds/season/1/episode/1" |
+curl.exe -s -H "Accept: application/json" "https://dizibal.icu/ara/oneri?q=criminal%20minds"
+curl.exe -s "https://dizibal.icu/series/criminal-minds/season/1/episode/1" |
   Select-String -Pattern 'data-player-type="[a-z]+"|data-pv="[^"]+"|data-src="[^"]+"|https://[^"/]+/assets/js/core\.js'
 # embed: the player page must carry window.__PLAYER__ with a "stream" URL
-curl.exe -s -H "Referer: https://dizibal.org/" "https://<player host>/assets/js/s.php?s=<data-pv>"
-# direct: the MP4 must answer 200 (some ids 502 upstream — their origin, nothing to fix)
-curl.exe -sI "https://dizibal.org/video/bolum/<id>"
+curl.exe -s -H "Referer: https://dizibal.icu/" "https://<player host>/assets/js/s.php?s=<data-pv>"
+# direct: the MP4 must answer 200 (some ids 502 upstream — their origin, nothing to fix).
+# Since the move to .icu every one answers 413 here and to an open-ended range, so the
+# native player cannot play them; the app drops them (anime films). Nothing to fix app-side.
+curl.exe -sI "https://dizibal.icu/video/bolum/<id>"
 ```
 
 `s.php` answering "Video bulunamadı" (404) means Dizibal has no video for that
 title either. A 403 "Erişim engellendi" there means the Referer lock changed.
-If the site itself moved domain, `/set_dizibal https://<new host>`. A title
+If the site itself moved domain, `/set_dizibal https://<new host>`. Dizibal does not
+redirect when it moves: on 2026-12-24 `dizibal.org` simply answered Cloudflare's 522 from
+then on (`curl -m 30` to see it; the app's 5s timeout hides it) and the site was at
+`dizibal.icu`. Find the new address with a web search for the site's name ("DiziBal"), then
+prove it is the same site before using it: `/ara/oneri` answers the same JSON, an episode
+page carries `data-player-type` and `data-pv`, and `s.php` with the new origin as Referer
+returns a `stream`. Add the dead address to `STALE_PROVIDER_BASE_URLS` so phones holding the
+old row move at once. A title
 the search no longer lists was removed from their catalogue (Prison Break,
 2026-11-26).
 
@@ -388,6 +400,15 @@ Tier 4, read through its own hidden WebView session because every path is
 behind Cloudflare's challenge. Whether a phone gets in is decided by
 Cloudflare per network (`kultfilmler_session`: `ready`, `challenge_timeout`,
 `blocked`). The chain and its players are in `ENGINEERING.md` §4.
+
+"It was on Kült Filmler and now says Not available": check the site before the app. In a
+browser, past the challenge, `/wp-admin/admin-ajax.php?action=kf_live_search&q=<title>`
+must list it, its page must carry the `[{"name":…,"html":"<iframe src=…>"}]` array, and
+the FirePlayer embed's `getVideo` POST must answer a `securedLink` whose playlist loads
+with the embed as Referer (403 without one). If all that holds, it is the phone's session:
+look for `kf:miss/10000` (challenge still running) or `kf:miss/0` (resting after a failed
+challenge) on that viewer's resolves, and at their `kultfilmler_session` rows. A `ready`
+with `loads: 2` took a challenge; its `ms` is how long.
 
 ---
 
