@@ -93,11 +93,11 @@ Deploys happen **only when the owner approves them**. Typical sequence:
      Slugs match the directory names under `supabase/functions/`.
    - Database: `npx supabase db push` after `--dry-run` (see `docs/DATABASE.md`).
 
-### Current deployed state (2026-12-26)
+### Current deployed state (2027-01-02)
 
 | Piece | Version |
 |-------|---------|
-| App OTA (runtime 1.2.0, `preview`) | `v1.2.0` @ `0e31e95` → group `e5fa2a41-a9af-48bc-b3b6-5707e8c69cdb` |
+| App OTA (runtime 1.2.0, `preview`) | `v1.2.0` @ `5612f5e` → group `e1b72bda-d371-498d-923f-50fdd63d69d9` |
 | `streambox-tmdb-proxy` | `9bb542c0` (also on `tmdb.streamboxapp.stream`; 24h edge TTL for film records; `/t/p/…` image proxy, 30-day edge TTL) |
 | `streambox-provider-monitor` | `338e4a0f` (hourly cron; classic Dizipal checks, hex `data-cfg` + `/_pb` beacon + player-config POST that must yield an embed URL, decrypting `enc`) |
 | `provider_configs` | rows `hdfilm`, `dizipal`, `dizibal`, `kultfilmler` (added 2026-10-23, priority 3) |
@@ -111,6 +111,7 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
 
 | Date | Commit | Update group | Summary |
 |------|--------|--------------|---------|
+| 2027-01-02 | `5612f5e` | `e1b72bda-d371-498d-923f-50fdd63d69d9` | Subtitle overlay text stretches across the overlay instead of a box shrink-wrapped to its widest line (a cue's last line could fall outside a box measured one line short; not reproduced on a device); `subtitleTextAt` shows every running cue; parser keeps digits-only dialogue lines and a first cue directly under `WEBVTT`; Dizipal not playing since 12-28 (its player wants a proof-of-work ticket, `no_ticket`; not solved, the owner's decision): the first `no_ticket` opens the `DIZIPAL_PLAYER` breaker; Dizipal floor 2169 → 2171 |
 | 2026-12-26 | `0e31e95` | `e5fa2a41-a9af-48bc-b3b6-5707e8c69cdb` | Dizibal moved `.org` → `dizibal.icu` on 12-24 with no redirect (522 on the old address, no Dizibal play for two days): fallback `.icu`, a row still naming `.org` is read as it (`STALE_PROVIDER_BASE_URLS`), search answer's new shape read (`alt`, numeric `year`, `anime` list); Kült Filmler session warmed 5s after the app shell mounts and its challenge gets 30s, was 20 (median 10.5s on phones against a 10s tier limit: first Watch missed, second played); a settled outage reopens on one unanswered request and does not start a second pass; `hdReads` `page:web:trailer`; Dizipal floor 2168 → 2169 |
 | 2026-12-24 | `0057436` | `9a628e77-e604-4cd0-854d-83d6485636ec` | HDFilm moved `.nl` → `.is` (~12-18): a page off the session's origin is never ready (the blank page after the refused redirect was), `onSiteMoved` follows the move and records it, fallback `.is`; Dizipal's player-config gets 9s and is not re-rendered when unanswered (`dp:miss/12012` for titles it has), and its tier is not waited for while its last answer took longer than the 2.5s grace; `hdReads` names source-button steps with nothing to use; Dizipal floor 2165 → 2168 |
 | 2026-12-14 | `34623a4` | `24caaaa9-92df-438e-847b-665985d3c0b4` | HDFilm served no play from 12-07 (`hd:no_stream` for every accepted viewer): its pages no longer name their player. Source buttons read (`readHdFilmSourceButtons`, decoy skipped), `/video/{id}/` asked with `X-Requested-With: fetch`, the `/__hdc/r/` redirect followed to `/rplayer/{id}/` in the session, whose fetch now reports its final URL; Dizipal floor 2164 → 2165 |
