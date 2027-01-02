@@ -257,7 +257,7 @@ test("a resolve says what each tier came to and which HDFilm step stopped it", a
     const result = await resolveWebPlayerUrl({ mediaType: "movie", title: "Verity", year: "2026" });
     assert.equal(result.source, "not_found");
     const tiers = String(result.trace?.tiers);
-    assert.match(tiers, /^hd:no_stream\/\d+ dp:\S+ db:\S+ kf:\S+$/, tiers);
+    assert.match(tiers, /^hd:no_stream\/\d+ dp:\S+ fz:\S+ db:\S+ kf:\S+$/, tiers);
     const reads = String(result.trace?.hdReads);
     assert.ok(reads.includes("page:native:cf"), reads);
     assert.ok(reads.includes("rplayer:web:app"), reads);

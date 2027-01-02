@@ -18,6 +18,7 @@ import {
 (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
 
 const HDFILM = { baseUrl: "https://www.hdfilmcehennemi.is", referer: "https://www.hdfilmcehennemi.is/" };
+const FILMIZLETV = { baseUrl: "https://filmizletv.to", referer: "https://filmizletv.to/" };
 const DIZIBAL = { baseUrl: "https://dizibal.icu", referer: "https://dizibal.icu/" };
 const KULTFILMLER = { baseUrl: "https://kultfilmler.net", referer: "https://kultfilmler.net/" };
 
@@ -25,6 +26,7 @@ function baseline(dizipalBaseUrl: string): ProviderConfigMap {
   return {
     hdfilm: { ...HDFILM },
     dizipal: { baseUrl: dizipalBaseUrl, referer: `${dizipalBaseUrl}/` },
+    filmizletv: { ...FILMIZLETV },
     dizibal: { ...DIZIBAL },
     kultfilmler: { ...KULTFILMLER },
   };
@@ -119,6 +121,7 @@ test("an observed Dizibal origin of the same family is adopted", () => {
   __adoptBaselineForTests({
     hdfilm: { ...HDFILM },
     dizipal: { baseUrl: "https://dizipal9995.com", referer: "https://dizipal9995.com/" },
+    filmizletv: { ...FILMIZLETV },
     dizibal: { ...DIZIBAL },
     kultfilmler: { ...KULTFILMLER },
   });

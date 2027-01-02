@@ -24,14 +24,18 @@ export type ProviderEntry = {
 export type ProviderConfigMap = {
   hdfilm: ProviderEntry;
   dizipal: ProviderEntry;
-  // Tier-3 direct scraper — Dizibal (dizibal.com). Different site than
+  // Tier-4 direct scraper — Dizibal (dizibal.com). Different site than
   // Dizipal: clean REST API at /api/series, /api/movies, /api/stream/m3u8
   // serving m3u8 URLs on commercial CDN77 infrastructure (uk-traffic-076)
   // that is not on Azerbaijani ISP block lists. Telegram bot rotates the
   // base URL via /set_dizibal; app reads this getter every scraper call
   // so host rotations need zero OTA.
+  // Tier 3 — FilmizleTV (filmizletv.to). A Laravel catalogue with dual-audio
+  // HLS behind vidmixi-style embeds; resolved wholly on device. Read every
+  // scraper call so a host move needs no OTA.
+  filmizletv: ProviderEntry;
   dizibal: ProviderEntry;
-  // Tier 4 — Kült Filmler, a curated classics/arthouse catalogue that carries
+  // Tier 5 — Kült Filmler, a curated classics/arthouse catalogue that carries
   // films the others don't. Read through a hidden WebView (kultfilmlerSession).
   kultfilmler: ProviderEntry;
 };
@@ -95,6 +99,13 @@ const HARDCODED_FALLBACK: ProviderConfigMap = {
     // 2026-12-24: 2168 → 2169.
     baseUrl: "https://dizipal2171.com",
     referer: "https://dizipal2171.com/",
+  },
+  filmizletv: {
+    // filmizletv.to. Cloudflare-fronted Laravel site that serves our (AZ)
+    // residential IPs a 200 with no challenge on the player path. If it moves,
+    // rotate this row (and STALE_PROVIDER_BASE_URLS / the bot) like the others.
+    baseUrl: "https://filmizletv.to",
+    referer: "https://filmizletv.to/",
   },
   dizibal: {
     // dizibal.icu since 2026-12-24 (.com until 2026-09, then .org). The move
@@ -353,7 +364,11 @@ async function loadObservedFromStorage(): Promise<void> {
     for (const [provider, value] of Object.entries(parsed)) {
       const entry = value as Partial<ObservedEntry>;
       if (
-        (provider === "hdfilm" || provider === "dizipal" || provider === "dizibal" || provider === "kultfilmler") &&
+        (provider === "hdfilm" ||
+          provider === "dizipal" ||
+          provider === "filmizletv" ||
+          provider === "dizibal" ||
+          provider === "kultfilmler") &&
         typeof entry?.origin === "string" &&
         typeof entry?.baseline === "string" &&
         typeof entry?.recordedAt === "number"
@@ -403,6 +418,7 @@ function sameProviderFamily(provider: keyof ProviderConfigMap, observedOrigin: s
   if (provider === "hdfilm") return host.includes("hdfilm");
   if (provider === "dizibal") return host.includes("dizibal");
   if (provider === "kultfilmler") return host.includes("kultfilmler");
+  if (provider === "filmizletv") return host.includes("filmizletv");
   return false;
 }
 
@@ -481,5 +497,5 @@ async function loadFromStorage(): Promise<ProviderConfigMap | null> {
 }
 
 function summarise(c: ProviderConfigMap): string {
-  return `hdfilm=${c.hdfilm.baseUrl} dizipal=${c.dizipal.baseUrl} dizibal=${c.dizibal.baseUrl} kultfilmler=${c.kultfilmler.baseUrl}`;
+  return `hdfilm=${c.hdfilm.baseUrl} dizipal=${c.dizipal.baseUrl} filmizletv=${c.filmizletv.baseUrl} dizibal=${c.dizibal.baseUrl} kultfilmler=${c.kultfilmler.baseUrl}`;
 }

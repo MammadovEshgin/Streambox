@@ -15,10 +15,10 @@ doubt, **stop and ask** rather than guess.
   Function), IMDb chart lists, Letterboxd import. (`api.imdbapi.dev` stopped resolving in
   Sept 2026; per-title IMDb ratings now come only from the chart-seeded cache.)
 - Playback: streams are resolved **on device** by scraping providers in
-  `src/services/WebPlayerService.ts` and played in the native expo-video player. All four
-  providers are asked at once and the answer follows priority HDFilm → Dizipal → Dizibal →
-  Kült Filmler (`firstNativeByPriority`: a lower tier's stream waits at most 2.5s for a higher
-  tier still running). A provider's own web player is never shown — no native stream means
+  `src/services/WebPlayerService.ts` and played in the native expo-video player. All five
+  providers are asked at once and the answer follows priority HDFilm → Dizipal → FilmizleTV →
+  Dizibal → Kült Filmler (`firstNativeByPriority`: a lower tier's stream waits at most 2.5s for
+  a higher tier still running). A provider's own web player is never shown — no native stream means
   "Not available" with a Retry that re-resolves; a found stream that won't start is re-resolved
   once silently, then shows the retryable stream error (never "Not available").
 - Backend: Supabase (Auth, Postgres + RLS, RPCs, Storage, Realtime, Edge Functions) and
@@ -29,7 +29,8 @@ doubt, **stop and ask** rather than guess.
 ### Key files
 | Area | File |
 |------|------|
-| Provider search / stream resolution | `src/services/WebPlayerService.ts` (`scoreMatch`, `scoreHdFilmResult`, `scoreDizipalResult`, `probeDizipalDirectSlug`, `rankDizibalSuggestions`, `noteProviderSilence`) |
+| Provider search / stream resolution | `src/services/WebPlayerService.ts` (`scoreMatch`, `scoreHdFilmResult`, `scoreDizipalResult`, `probeDizipalDirectSlug`, `rankDizibalSuggestions`, `rankFilmizletvResults`, `noteProviderSilence`) |
+| FilmizleTV embed decryption (bePlayer / OpenSSL AES) | `src/services/opensslAes.ts` |
 | HDFilm decoder interpreter | `src/services/rapidrameScript.ts` (runbook: `decoder-recovery.md`) |
 | Provider base URLs (Supabase + shipped floor) | `src/services/providerConfigService.ts` |
 | Hidden WebView sessions for sites that refuse non-browser clients (Kült Filmler; every HDFilm page but search) | `src/services/webSession.ts`, `src/services/kultfilmlerSession.ts`, `src/services/hdfilmSession.ts`, `src/components/common/WebSessionBridge.tsx` |
@@ -100,10 +101,10 @@ Deploys happen **only when the owner approves them**. Typical sequence:
 | App OTA (runtime 1.2.0, `preview`) | `v1.2.0` @ `5612f5e` → group `e1b72bda-d371-498d-923f-50fdd63d69d9` |
 | `streambox-tmdb-proxy` | `9bb542c0` (also on `tmdb.streamboxapp.stream`; 24h edge TTL for film records; `/t/p/…` image proxy, 30-day edge TTL) |
 | `streambox-provider-monitor` | `338e4a0f` (hourly cron; classic Dizipal checks, hex `data-cfg` + `/_pb` beacon + player-config POST that must yield an embed URL, decrypting `enc`) |
-| `provider_configs` | rows `hdfilm`, `dizipal`, `dizibal`, `kultfilmler` (added 2026-10-23, priority 3) |
+| `provider_configs` | rows `hdfilm`, `dizipal`, `filmizletv` (added 2027-01-02, priority 2), `dizibal`, `kultfilmler` |
 | `streambox-dizipal-resolver` | deleted 2026-09-25 (`dizipal.streamboxapp.stream` gone with it) |
 | `streambox-turn-credentials` | `dcfe4675` |
-| Latest migration | `20260923210451_franchise_catalogue_audit_2026_09` |
+| Latest migration | `20270102120000_add_filmizletv_provider` |
 | Edge Functions | `external-ratings` v1, `user-feedback` v5, `provider-configs` v4, `refresh-hot-ratings` v3 |
 
 ### OTA history (runtime 1.2.0)
@@ -221,6 +222,34 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   records it as the observed base URL and reopens the session there (`hdfilm_session`
   `moved`, at most two moves per opening). Shipped fallback and the session's initial
   origin are `.is`.
+- **FilmizleTV (tier 3, 2027-01-02)** — filmizletv.to, a Laravel catalogue (Turkish titles
+  with the English name alongside) that carries dual-audio HLS and is reachable without a
+  challenge from Azerbaijani residential IPs (Cloudflare serves a 200, no Turnstile on the
+  player path — the one Turnstile widget on a film page is the *report-abuse* form, not the
+  player). It sits after HDFilm and Dizipal and before Dizibal. Everything resolves on device,
+  no WebView. Chain: `GET /arama?q={title}` (plain GET, no CSRF) → an HTML grid of
+  `<a class="tv-afis" href="/film|dizi/{slug}">` cards, each with the Turkish title
+  (`span.ad`), the English name (`span.orj`) and the year (in the poster `alt`); scoring ranks
+  both names, so English titles match directly and a Turkish-only listing is caught by the
+  shared Turkish-title retry (`rankFilmizletvResults`). → the watch page: the film url itself,
+  or `{dizi url}/sezon-{S}/bolum-{E}`. Its HTML carries a `csrf-token` meta and an Alpine
+  component `bx(JSON.parse('[{"i":<partId>,"s":"<signed token>"}]'))` (one entry per source;
+  the JSON's quotes are written `\u0022`); a page with no `bx(...)` is trailer-only
+  (unreleased). → `POST /px` with `i` + `s` (form-encoded), `X-CSRF-TOKEN` (the meta token)
+  and `X-Requested-With: XMLHttpRequest`; the session cookie the page GET set rides the native
+  cookie jar (the same assumption as Dizipal's `PHPSESSID`). 403/404 there is the site's own
+  "no" (an expired/bad token), not an outage. → `{ "u": "<embed url>", "pr": [ads] }`. → the
+  embed (vidmixi.com and same-engine hosts) carries an inline
+  `bePlayer('<passphrase>', '{"ct","iv","s"}')` call: a CryptoJS OpenSSL-salted AES-256-CBC
+  blob whose key+IV come from the passphrase and salt via EVP_BytesToKey (MD5). Decrypted in
+  pure TS (`src/services/opensslAes.ts`, MD5 + EVP + the shared `aesCbc.ts`, so OTA-safe) to
+  the player `setparams`, whose `video_location` is the HLS master and `strSubtitles` the
+  WebVTT tracks (paths relative to the embed origin). An embed host whose page has no
+  `bePlayer(...)` is one this resolver does not decode, and the title falls through to Dizibal.
+  Each embed host has its own breaker (`FilmizleTV embed <host>`), like Dizipal's. Verified
+  2027-01-02 by resolving Inception, Dune: Part Two (movies) and The Twin S1E6 (series) end to
+  end to a playing vidmixi m3u8 from Baku, and by a unit test that decrypts a captured embed.
+  Not yet proven on a phone.
 - **Dizipal's player wants a ticket (2027-01-02, open).** Dizipal's last plays were on
   2026-12-28 (49 on 12-27, 2 on 12-28, none since); search and pages still answer. On
   dizipal2171 the watch page now loads `altcha-gate.js`, `pcfg-init.js` and

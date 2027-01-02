@@ -6,6 +6,9 @@ runtime **1.2.0**; update IDs and technical detail for each release are in
 
 ## 2027-01-02
 
+- New source added: FilmizleTV. It is tried third, after HDFilm and Dizipal and before
+  Dizibal, and often carries films and series with both English and Turkish audio. Streams
+  play in the app's own native player as usual — the site's own player is never shown.
 - Subtitles that lost part of a line: the likely cause is fixed. The subtitle text sat in a
   box sized to its own widest line; on some screens Android draws that line a little wider
   than it measured it, the last word wraps, and the bottom line falls outside the box. The

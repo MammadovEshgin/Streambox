@@ -20,6 +20,7 @@ import {
   type ProviderConfigMap,
 } from "./providerConfigService";
 import { aesCbcDecrypt } from "./aesCbc";
+import { decryptOpenSslAes } from "./opensslAes";
 import { trackEvent } from "./telemetryService";
 import {
   hdfilmSession,
@@ -108,7 +109,7 @@ export type WebPlayerRequest = {
 
 export type WebPlayerResult = {
   url: string;
-  source: "hdfilm" | "dizipal" | "dizipal_embed" | "dizipal_direct" | "dizipal_html5" | "youtube_embed" | "direct" | "not_found";
+  source: "hdfilm" | "dizipal" | "dizipal_embed" | "dizipal_direct" | "dizipal_html5" | "filmizletv" | "youtube_embed" | "direct" | "not_found";
   streamUrl?: string;
   streamType?: string;
   poster?: string;
@@ -3854,7 +3855,7 @@ function startResolvePass(request: WebPlayerRequest, trace: PassTrace): Promise<
 function buildResolveTrace(passes: PassTrace[], startedAt: number): Record<string, string | number> {
   const last = passes[passes.length - 1] ?? {};
   const trace: Record<string, string | number> = {
-    tiers: ["hd", "dp", "db", "kf"].map((tier) => `${tier}:${last[tier] ?? "pending"}`).join(" "),
+    tiers: ["hd", "dp", "fz", "db", "kf"].map((tier) => `${tier}:${last[tier] ?? "pending"}`).join(" "),
     passes: passes.length,
   };
   const reads = hdfilmReadNotesSince(startedAt);
@@ -3865,7 +3866,7 @@ function buildResolveTrace(passes: PassTrace[], startedAt: number): Record<strin
 /** Published base URLs, to tell "the operator rotated a domain" from "nothing changed". */
 function summariseProviderBaseUrls(): string {
   const configs = getAllProviderConfigs();
-  return `${configs.hdfilm.baseUrl}|${configs.dizipal.baseUrl}|${configs.dizibal.baseUrl}|${configs.kultfilmler.baseUrl}`;
+  return `${configs.hdfilm.baseUrl}|${configs.dizipal.baseUrl}|${configs.filmizletv.baseUrl}|${configs.dizibal.baseUrl}|${configs.kultfilmler.baseUrl}`;
 }
 
 export async function resolveWebPlayerUrl(request: WebPlayerRequest): Promise<WebPlayerResult> {
@@ -4092,7 +4093,7 @@ type HdfilmStage = (typeof HDFILM_STAGES)[number];
 
 async function resolveWebPlayerUrlInner(request: WebPlayerRequest, trace: PassTrace = {}): Promise<WebPlayerResult> {
   // Every tier starts at once and the answer follows tier priority (HDFilm →
-  // Dizipal → Dizibal → Kült Filmler). They used to run one after another, so a title only
+  // Dizipal → FilmizleTV → Dizibal → Kült Filmler). They used to run one after another, so a title only
   // Dizibal had paid for HDFilm's search, both Turkish-title retries and
   // Dizipal's sweep first — the 10-15s "Watch" waits of Sept 2026.
   const isSeries = request.mediaType !== "movie";
@@ -4160,6 +4161,11 @@ async function resolveWebPlayerUrlInner(request: WebPlayerRequest, trace: PassTr
 
   const dizipalTier = () => settleWithin(resolveDizipalStream(request, turkishTitle), DIZIPAL_TIER_TIMEOUT_MS);
 
+  // FilmizleTV (filmizletv.to) serves multi-audio HLS through its vidmixi-style
+  // embeds; resolved wholly on device (see the tier-3 section below).
+  const filmizletvTier = () =>
+    settleWithin(resolveFilmizletvStream(request, turkishTitle), FILMIZLETV_TIER_TIMEOUT_MS);
+
   // Dizibal serves HLS from its own player CDN (pilavyer*.top).
   const dizibalTier = async () => {
     const result = await resolveDirectWebPlayerFallback(request);
@@ -4173,6 +4179,7 @@ async function resolveWebPlayerUrlInner(request: WebPlayerRequest, trace: PassTr
     [
       timed("hd", hdfilmTier(), () => (isHdfilmLegallyBlocked() ? "legal" : hdfilmStage ?? "miss")),
       timed("dp", dizipalTier()),
+      timed("fz", filmizletvTier()),
       timed("db", dizibalTier()),
       timed("kf", kultfilmlerTier()),
     ],
@@ -4203,7 +4210,383 @@ export async function resolveNativeAlternativeToHdFilm(request: WebPlayerRequest
 }
 
 // ===========================================================================
-// Tier 3 — Dizibal scraper (on-device, residential IP)
+// Tier 3 — FilmizleTV scraper (filmizletv.to, on-device, residential IP)
+// ===========================================================================
+//
+// A Laravel catalogue (Turkish titles, English `orj` name alongside) that
+// carries dual-audio HLS. Everything resolves on device, no WebView:
+//
+//   1. GET /arama?q={title}   (the header search box; plain GET, no CSRF)
+//        → an HTML grid of `<a class="tv-afis" href="/film|dizi/{slug}">` cards,
+//        each with the Turkish title (`span.ad`), the original/English name
+//        (`span.orj`) and the year (in the poster `alt`). The search matches
+//        either name; scoring ranks both against the request.
+//   2. The watch page: the film url itself, or `{dizi url}/sezon-{S}/bolum-{E}`.
+//        Its HTML carries a CSRF meta token and an Alpine component
+//        `bx(JSON.parse('[{"i":<partId>,"s":"<signed token>"}]'))` — one entry
+//        per source/part. A page with no `bx(...)` is trailer-only (unreleased).
+//   3. POST /px  with `i` + `s` (form-encoded), `X-CSRF-TOKEN` (the meta token)
+//        and `X-Requested-With: XMLHttpRequest`. The session cookie the page GET
+//        set rides the native cookie jar. → { "u": "<embed url>", "pr": [ads] }.
+//        403/404 is the site's answer (bad/expired token), not an outage.
+//   4. The embed (vidmixi.com and same-engine hosts): GET it, find the inline
+//        `bePlayer('<passphrase>', '{"ct","iv","s"}')` call, decrypt it
+//        (CryptoJS OpenSSL AES-256-CBC, passphrase KDF → `opensslAes.ts`) to
+//        the player `setparams`, whose `video_location` is the HLS master and
+//        `strSubtitles` the WebVTT tracks. An embed host whose page carries no
+//        `bePlayer(...)` is one this resolver does not decode → the title falls
+//        through to Dizibal.
+//
+// Result is a `source:"filmizletv"` WebPlayerResult carrying a plain HLS URL,
+// so it flows through PlayerScreen's native-video path with no special-casing.
+
+const FILMIZLETV = "FilmizleTV";
+
+const FILMIZLETV_HEADERS = {
+  Accept: "text/html,application/xhtml+xml,*/*",
+  "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+  "User-Agent": UA,
+};
+
+const FILMIZLETV_REQUEST_TIMEOUT_MS = 6_000;
+// The whole tier: search + page + /px + embed are up to four requests in a row
+// with no bound of their own; on a slow link they must not outrun the resolver.
+const FILMIZLETV_TIER_TIMEOUT_MS = 12_000;
+// A Turkish listing whose name does not already settle it is worth opening only
+// so often; FilmizleTV's search names both titles, so this is rarely reached.
+const FILMIZLETV_TITLE_SCORE_FLOOR = 70;
+
+type FilmizletvCandidate = {
+  kind: "film" | "dizi";
+  url: string;
+  title: string;
+  original: string;
+  year: string | null;
+  titleScore: number;
+};
+type FilmizletvPart = { i: number; s: string };
+type FilmizletvEmbedStream = { streamUrl: string; referer: string; subtitles: SubtitleTrack[] };
+
+function filmizletvBaseUrl(): string {
+  return getProviderConfig("filmizletv").baseUrl.replace(/\/+$/, "");
+}
+function filmizletvReferer(): string {
+  return getProviderConfig("filmizletv").referer || `${filmizletvBaseUrl()}/`;
+}
+
+/** FilmizleTV-flavoured `providerGet`, so the breaker covers the third tier too. */
+function filmizletvGet<T = string>(
+  url: string,
+  config: Parameters<typeof axios.get>[1]
+): Promise<import("axios").AxiosResponse<T>> {
+  return providerGet<T>(FILMIZLETV, url, config);
+}
+
+/**
+ * The result cards of an /arama page, ranked against the request. Only cards of
+ * the requested kind (film for a movie, dizi for a series) are considered, and a
+ * card whose year is outside tolerance is dropped — the search is loose. Pure
+ * (no network) so it is unit-testable.
+ */
+function rankFilmizletvResults(html: string, request: WebPlayerRequest): FilmizletvCandidate[] {
+  const base = filmizletvBaseUrl();
+  const wantedKind = request.mediaType === "movie" ? "film" : "dizi";
+  const candidates: FilmizletvCandidate[] = [];
+  const seen = new Set<string>();
+  const cardRe =
+    /<a\b[^>]*\bhref="([^"]*\/(film|dizi)\/[^"]+)"[^>]*\bclass="[^"]*\btv-afis\b[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+  for (const match of html.matchAll(cardRe)) {
+    const kind = match[2].toLowerCase() as "film" | "dizi";
+    if (kind !== wantedKind) continue;
+    let url = match[1];
+    if (!/^https?:\/\//i.test(url)) url = `${base}${url.startsWith("/") ? "" : "/"}${url}`;
+    url = url.replace(/\/+$/, "");
+    if (!url.startsWith(base) || seen.has(url)) continue;
+    const inner = match[3];
+    const alt = inner.match(/alt="([^"]*)"/i)?.[1] ?? "";
+    const title = decodeHtmlEntities(inner.match(/class="ad"[^>]*>([^<]*)</i)?.[1] ?? "").trim();
+    const original = decodeHtmlEntities(inner.match(/class="orj"[^>]*>([^<]*)</i)?.[1] ?? "").trim();
+    const year = (alt.match(/\((\d{4})\)/) ?? inner.match(/\b((?:19|20)\d{2})\b/))?.[1] ?? null;
+    if (isYearIncompatible(year, request.year ?? null)) continue;
+    let titleScore = 0;
+    for (const name of [original, title]) {
+      if (!name) continue;
+      titleScore = Math.max(titleScore, scoreMatch(name, request.title, request.year));
+      if (request.originalTitle) {
+        titleScore = Math.max(titleScore, scoreMatch(name, request.originalTitle, request.year));
+      }
+    }
+    seen.add(url);
+    candidates.push({ kind, url, title, original, year, titleScore });
+  }
+  return candidates.sort((a, b) => b.titleScore - a.titleScore);
+}
+
+/** The watch-page URL whose identity matches the request, searching title then alternates. */
+async function findFilmizletvTitle(request: WebPlayerRequest, extraQuery?: string): Promise<string | null> {
+  const queries = [request.title];
+  if (request.originalTitle && request.originalTitle !== request.title) queries.push(request.originalTitle);
+  if (extraQuery && !queries.includes(extraQuery)) queries.push(extraQuery);
+
+  for (const q of queries) {
+    let html: string | null = null;
+    try {
+      const response = await filmizletvGet<string>(`${filmizletvBaseUrl()}/arama`, {
+        timeout: FILMIZLETV_REQUEST_TIMEOUT_MS,
+        responseType: "text",
+        headers: { ...FILMIZLETV_HEADERS, Referer: filmizletvReferer() },
+        params: { q },
+      });
+      recordObservedBaseUrl("filmizletv", getResponseFinalOrigin(response));
+      html = typeof response.data === "string" ? response.data : null;
+    } catch (error: any) {
+      debugLog(`[WebPlayer:filmizletv] search "${q}" failed: ${error?.response?.status ?? error?.code ?? "?"}`);
+      continue;
+    }
+    if (!html) continue;
+    const best = rankFilmizletvResults(html, request)[0];
+    if (best && best.titleScore >= FILMIZLETV_TITLE_SCORE_FLOOR) return best.url;
+  }
+  return null;
+}
+
+/** The CSRF meta token a watch page carries, for the /px POST. Pure. */
+function extractFilmizletvCsrf(html: string): string | null {
+  return html.match(/<meta\s+name="csrf-token"\s+content="([^"]+)"/i)?.[1] ?? null;
+}
+
+/**
+ * The `bx(JSON.parse('[…]'))` source parts on a watch page. The argument is a
+ * single-quoted JS string in which the JSON's double quotes are written `\u0022`.
+ * Pure (no network) so it is unit-testable.
+ */
+function extractFilmizletvParts(html: string): FilmizletvPart[] {
+  const raw = html.match(/bx\(JSON\.parse\('([\s\S]*?)'\)\)/)?.[1];
+  if (!raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.replace(/\\u0022/g, '"').replace(/\\\//g, "/"));
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const parts: FilmizletvPart[] = [];
+  for (const entry of parsed) {
+    const i = (entry as { i?: unknown })?.i;
+    const s = (entry as { s?: unknown })?.s;
+    if (typeof i === "number" && typeof s === "string" && s) parts.push({ i, s });
+  }
+  return parts;
+}
+
+/**
+ * POST /px for one part and return the embed URL it hands back. 403/404 is the
+ * site's own "no" (an expired or bad token), not an outage, so it does not trip
+ * the breaker; anything else is a request failure the breaker should see.
+ */
+async function fetchFilmizletvEmbedUrl(
+  pageUrl: string,
+  csrf: string,
+  part: FilmizletvPart
+): Promise<string | null> {
+  if (isProviderSkipped(FILMIZLETV)) return null;
+  const base = filmizletvBaseUrl();
+  try {
+    const body = `i=${encodeURIComponent(String(part.i))}&s=${encodeURIComponent(part.s)}`;
+    const response = await axios.post<{ u?: string }>(`${base}/px`, body, {
+      timeout: FILMIZLETV_REQUEST_TIMEOUT_MS,
+      responseType: "json",
+      headers: {
+        ...FILMIZLETV_HEADERS,
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "X-CSRF-TOKEN": csrf,
+        "X-Requested-With": "XMLHttpRequest",
+        Origin: base,
+        Referer: pageUrl,
+      },
+    });
+    noteProviderAnswered(FILMIZLETV);
+    const u = response.data?.u;
+    return typeof u === "string" && /^https?:\/\//i.test(u) ? u : null;
+  } catch (error: any) {
+    const status = error?.response?.status;
+    if (status !== 403 && status !== 404) {
+      noteProviderFailure(error);
+      noteProviderSilence(FILMIZLETV, error);
+    }
+    debugLog(`[WebPlayer:filmizletv] /px failed: ${status ?? error?.code ?? "?"}`);
+    return null;
+  }
+}
+
+/**
+ * The `bePlayer('<passphrase>','<payload>')` call an embed page carries, and the
+ * player `setparams` it decrypts to. `payload` is a CryptoJS salted JSON
+ * (`{ ct, iv, s }`); the passphrase is the OpenSSL KDF passphrase. Returns the
+ * parsed config, or null when the call is absent or does not decrypt. Pure.
+ */
+function decryptBePlayerConfig(html: string): Record<string, any> | null {
+  const call = html.match(/bePlayer\(\s*'([^']+)'\s*,\s*'([^']*)'/);
+  if (!call) return null;
+  let payload: { ct?: unknown; s?: unknown };
+  try {
+    payload = JSON.parse(call[2].replace(/\\\//g, "/"));
+  } catch {
+    return null;
+  }
+  if (typeof payload?.ct !== "string" || typeof payload?.s !== "string") return null;
+  const ciphertext = base64ToBytes(payload.ct);
+  if (!ciphertext) return null;
+  const plain = decryptOpenSslAes(call[1], payload.s, ciphertext);
+  if (!plain?.length) return null;
+  try {
+    const text = decodeURIComponent(Array.from(plain, (byte) => `%${byte.toString(16).padStart(2, "0")}`).join(""));
+    const config = JSON.parse(text);
+    return config && typeof config === "object" ? config : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The HLS URL + WebVTT subtitles out of a decrypted `setparams`. Pure. */
+function readBePlayerStream(config: Record<string, any>, embedUrl: string): FilmizletvEmbedStream | null {
+  const raw = typeof config.video_location === "string" ? config.video_location.trim() : "";
+  if (!raw) return null;
+  let streamUrl: string;
+  let embedOrigin: string;
+  try {
+    embedOrigin = new URL(embedUrl).origin;
+    streamUrl = new URL(raw, `${embedOrigin}/`).toString();
+  } catch {
+    return null;
+  }
+  if (!/^https?:\/\//i.test(streamUrl)) return null;
+
+  const subtitles: SubtitleTrack[] = [];
+  const subs = Array.isArray(config.strSubtitles) ? config.strSubtitles : [];
+  for (const sub of subs) {
+    const file = typeof sub?.file === "string" ? sub.file.trim() : "";
+    if (!file) continue;
+    let url: string;
+    try {
+      url = new URL(file, `${embedOrigin}/`).toString();
+    } catch {
+      continue;
+    }
+    const label = typeof sub?.label === "string" && sub.label.trim() ? sub.label.trim() : "Altyazı";
+    const langRaw = typeof sub?.language === "string" ? sub.language : "";
+    const lang = /^[a-z]{2,3}$/i.test(langRaw) ? langRaw.toLowerCase() : "und";
+    subtitles.push({ url, label, lang });
+  }
+  return { streamUrl, referer: `${embedOrigin}/`, subtitles };
+}
+
+/** Resolve one embed URL (vidmixi and same-engine hosts) to a native HLS stream. */
+async function resolveFilmizletvEmbed(embedUrl: string): Promise<FilmizletvEmbedStream | null> {
+  let host: string;
+  try {
+    host = new URL(embedUrl).host;
+  } catch {
+    return null;
+  }
+  try {
+    // A dead embed host has its own breaker, so it never gets the FilmizleTV
+    // site itself skipped (the "Dizipal embed <host>" pattern).
+    const response = await providerGet<string>(`${FILMIZLETV} embed ${host}`, embedUrl, {
+      timeout: FILMIZLETV_REQUEST_TIMEOUT_MS,
+      responseType: "text",
+      headers: { ...FILMIZLETV_HEADERS, Referer: filmizletvReferer() },
+    });
+    const html = typeof response.data === "string" ? response.data : "";
+    const config = decryptBePlayerConfig(html);
+    if (!config) {
+      debugLog(`[WebPlayer:filmizletv] embed ${host}: no decodable bePlayer config`);
+      return null;
+    }
+    return readBePlayerStream(config, embedUrl);
+  } catch (error: any) {
+    debugLog(`[WebPlayer:filmizletv] embed ${host} failed: ${error?.response?.status ?? error?.code ?? "?"}`);
+    return null;
+  }
+}
+
+/** FilmizleTV's stream for the request, retried under the Turkish title. */
+async function resolveFilmizletvStream(
+  request: WebPlayerRequest,
+  turkishTitle: Promise<string | null>
+): Promise<WebPlayerResult | null> {
+  const direct = await resolveFilmizletvFor(request);
+  if (direct) return direct;
+  if (isProviderSkipped(FILMIZLETV)) return null;
+  const alt = await turkishTitle;
+  if (!alt) return null;
+  return resolveFilmizletvFor(request, alt);
+}
+
+async function resolveFilmizletvFor(
+  request: WebPlayerRequest,
+  altQuery?: string
+): Promise<WebPlayerResult | null> {
+  const isSeries = request.mediaType !== "movie";
+  if (isSeries && (!request.seasonNumber || !request.episodeNumber)) return null;
+
+  const titleUrl = await findFilmizletvTitle(
+    altQuery ? { ...request, title: altQuery, originalTitle: undefined } : request,
+    altQuery
+  );
+  if (!titleUrl) {
+    debugLog("[WebPlayer:filmizletv] no matching title");
+    return null;
+  }
+
+  const pageUrl = isSeries ? `${titleUrl}/sezon-${request.seasonNumber}/bolum-${request.episodeNumber}` : titleUrl;
+  let pageHtml: string | null = null;
+  try {
+    const response = await filmizletvGet<string>(pageUrl, {
+      timeout: FILMIZLETV_REQUEST_TIMEOUT_MS,
+      responseType: "text",
+      headers: { ...FILMIZLETV_HEADERS, Referer: filmizletvReferer() },
+    });
+    recordObservedBaseUrl("filmizletv", getResponseFinalOrigin(response));
+    pageHtml = typeof response.data === "string" ? response.data : null;
+  } catch (error: any) {
+    debugLog(`[WebPlayer:filmizletv] page ${pageUrl} failed: ${error?.response?.status ?? error?.code ?? "?"}`);
+    return null;
+  }
+  if (!pageHtml) return null;
+
+  const csrf = extractFilmizletvCsrf(pageHtml);
+  const parts = extractFilmizletvParts(pageHtml);
+  if (!csrf || parts.length === 0) {
+    // No parts means a trailer-only (unreleased) page; no CSRF means the page
+    // shape changed. Either way there is nothing to play here.
+    debugLog(`[WebPlayer:filmizletv] ${pageUrl}: csrf=${Boolean(csrf)} parts=${parts.length}`);
+    return null;
+  }
+
+  for (const part of parts) {
+    const embedUrl = await fetchFilmizletvEmbedUrl(pageUrl, csrf, part);
+    if (!embedUrl) continue;
+    const stream = await resolveFilmizletvEmbed(embedUrl);
+    if (!stream) continue;
+    debugLog(`[WebPlayer:filmizletv] resolved m3u8 for ${request.title} via ${pageUrl}`);
+    return {
+      url: pageUrl,
+      source: "filmizletv",
+      provider: "filmizletv",
+      streamUrl: stream.streamUrl,
+      streamType: "m3u8",
+      referer: stream.referer,
+      embedUrl,
+      subtitles: stream.subtitles,
+    };
+  }
+  return null;
+}
+
+// ===========================================================================
+// Tier 4 — Dizibal scraper (on-device, residential IP)
 // ===========================================================================
 //
 // Dizibal rebuilt its site in Sept 2026 (Laravel). The JSON API this resolver
@@ -4538,7 +4921,7 @@ export async function resolveDirectWebPlayerFallback(
 }
 
 // ===========================================================================
-// Tier 4 — Kült Filmler (kultfilmler.net, through kultfilmlerSession)
+// Tier 5 — Kült Filmler (kultfilmler.net, through kultfilmlerSession)
 // ===========================================================================
 //
 // A WordPress catalogue of classics and arthouse (~5,000 films, a few dozen
@@ -4898,6 +5281,11 @@ export const __internal = {
   probeDizipalDirectSlug,
   rankDizibalSuggestions,
   readDizibalPageNames,
+  rankFilmizletvResults,
+  extractFilmizletvCsrf,
+  extractFilmizletvParts,
+  decryptBePlayerConfig,
+  readBePlayerStream,
   rankKultfilmlerResults,
   readKultfilmlerEpisodeUrl,
   readKultfilmlerSources,
