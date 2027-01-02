@@ -109,7 +109,7 @@ export type WebPlayerRequest = {
 
 export type WebPlayerResult = {
   url: string;
-  source: "hdfilm" | "dizipal" | "dizipal_embed" | "dizipal_direct" | "dizipal_html5" | "filmizletv" | "youtube_embed" | "direct" | "not_found";
+  source: "hdfilm" | "dizipal" | "dizipal_embed" | "dizipal_direct" | "dizipal_html5" | "youtube_embed" | "direct" | "not_found";
   streamUrl?: string;
   streamType?: string;
   poster?: string;
@@ -130,7 +130,7 @@ export type WebPlayerResult = {
   webViewFallbackUrl?: string;
   /**
    * Which provider answered, where `source` can't tell (`direct` is shared).
-   * Set by Kült Filmler; telemetry reads it before falling back to `source`.
+   * Set by FilmizleTV and Kült Filmler; telemetry reads it before falling back to `source`.
    */
   provider?: keyof ProviderConfigMap;
 };
@@ -4192,17 +4192,22 @@ async function resolveWebPlayerUrlInner(request: WebPlayerRequest, trace: PassTr
 
 /**
  * A native stream of the same title from a provider OTHER than HDFilm — for
- * when an HDFilm stream resolved but will not play on this device. Dizipal and
- * Dizibal are asked at once, Dizipal preferred. Never throws; answers
- * `not_found` when neither has it within the budget.
+ * when an HDFilm stream resolved but will not play on this device. Dizipal,
+ * FilmizleTV and Dizibal are asked at once, preferred in that order. Never
+ * throws; answers `not_found` when none has it within the budget.
  */
 export async function resolveNativeAlternativeToHdFilm(request: WebPlayerRequest): Promise<WebPlayerResult> {
+  const turkishTitle = fetchTurkishAlternativeTitle(request);
   const dizipal = Promise.race([
-    resolveDizipalStream(request, fetchTurkishAlternativeTitle(request)),
+    resolveDizipalStream(request, turkishTitle),
     new Promise<null>((resolve) => setTimeout(() => resolve(null), DIRECT_FALLBACK_TIMEOUT_MS)),
   ]);
   const result = await firstNativeByPriority(
-    [dizipal, resolveDirectWebPlayerFallback(request)],
+    [
+      dizipal,
+      settleWithin(resolveFilmizletvStream(request, turkishTitle), FILMIZLETV_TIER_TIMEOUT_MS),
+      resolveDirectWebPlayerFallback(request),
+    ],
     PROVIDER_PRIORITY_GRACE_MS,
     (index) => index !== 0 || !isDizipalTooSlowToWaitFor()
   );
@@ -4237,8 +4242,8 @@ export async function resolveNativeAlternativeToHdFilm(request: WebPlayerRequest
 //        `bePlayer(...)` is one this resolver does not decode → the title falls
 //        through to Dizibal.
 //
-// Result is a `source:"filmizletv"` WebPlayerResult carrying a plain HLS URL,
-// so it flows through PlayerScreen's native-video path with no special-casing.
+// Result is a `source:"direct"` WebPlayerResult (`provider:"filmizletv"`) with a
+// plain HLS URL, so it flows through PlayerScreen's native-video path with no special-casing.
 
 const FILMIZLETV = "FilmizleTV";
 
@@ -4322,14 +4327,19 @@ function rankFilmizletvResults(html: string, request: WebPlayerRequest): Filmizl
   return candidates.sort((a, b) => b.titleScore - a.titleScore);
 }
 
-/** The watch-page URL whose identity matches the request, searching title then alternates. */
-async function findFilmizletvTitle(request: WebPlayerRequest, extraQuery?: string): Promise<string | null> {
-  const queries = [request.title];
-  if (request.originalTitle && request.originalTitle !== request.title) queries.push(request.originalTitle);
-  if (extraQuery && !queries.includes(extraQuery)) queries.push(extraQuery);
+/**
+ * The title page whose identity matches the request. The site's search matches
+ * its listing literally, punctuation included: "…Deathly Hallows: Part 1" finds
+ * nothing because it is listed "…Deathly Hallows - Part 1". So the shared query
+ * plan's bare names are swept (narrow spellings first, then the name before the
+ * colon and the most distinctive word) and the film is picked here by score. Its
+ * year-qualified variants can never match a literal search, and the site answers
+ * 429 after some fifteen searches in a short while, which ends the sweep.
+ */
+async function findFilmizletvTitle(request: WebPlayerRequest): Promise<string | null> {
+  const { queries, bareTitleCount } = generateSearchQueries(request.title, request.year, request.originalTitle);
 
-  for (const q of queries) {
-    let html: string | null = null;
+  for (const q of queries.slice(0, bareTitleCount)) {
     try {
       const response = await filmizletvGet<string>(`${filmizletvBaseUrl()}/arama`, {
         timeout: FILMIZLETV_REQUEST_TIMEOUT_MS,
@@ -4338,14 +4348,12 @@ async function findFilmizletvTitle(request: WebPlayerRequest, extraQuery?: strin
         params: { q },
       });
       recordObservedBaseUrl("filmizletv", getResponseFinalOrigin(response));
-      html = typeof response.data === "string" ? response.data : null;
+      const ranked = rankFilmizletvResults(String(response.data ?? ""), request);
+      if (ranked[0]?.titleScore >= FILMIZLETV_TITLE_SCORE_FLOOR) return ranked[0].url;
     } catch (error: any) {
       debugLog(`[WebPlayer:filmizletv] search "${q}" failed: ${error?.response?.status ?? error?.code ?? "?"}`);
-      continue;
+      if (error?.response?.status === 429 || isProviderSkipped(FILMIZLETV)) return null;
     }
-    if (!html) continue;
-    const best = rankFilmizletvResults(html, request)[0];
-    if (best && best.titleScore >= FILMIZLETV_TITLE_SCORE_FLOOR) return best.url;
   }
   return null;
 }
@@ -4521,20 +4529,14 @@ async function resolveFilmizletvStream(
   if (isProviderSkipped(FILMIZLETV)) return null;
   const alt = await turkishTitle;
   if (!alt) return null;
-  return resolveFilmizletvFor(request, alt);
+  return resolveFilmizletvFor({ ...request, title: alt, originalTitle: undefined });
 }
 
-async function resolveFilmizletvFor(
-  request: WebPlayerRequest,
-  altQuery?: string
-): Promise<WebPlayerResult | null> {
+async function resolveFilmizletvFor(request: WebPlayerRequest): Promise<WebPlayerResult | null> {
   const isSeries = request.mediaType !== "movie";
   if (isSeries && (!request.seasonNumber || !request.episodeNumber)) return null;
 
-  const titleUrl = await findFilmizletvTitle(
-    altQuery ? { ...request, title: altQuery, originalTitle: undefined } : request,
-    altQuery
-  );
+  const titleUrl = await findFilmizletvTitle(request);
   if (!titleUrl) {
     debugLog("[WebPlayer:filmizletv] no matching title");
     return null;
@@ -4573,7 +4575,8 @@ async function resolveFilmizletvFor(
     debugLog(`[WebPlayer:filmizletv] resolved m3u8 for ${request.title} via ${pageUrl}`);
     return {
       url: pageUrl,
-      source: "filmizletv",
+      // "direct" is what PlayerScreen plays natively; `provider` names the site.
+      source: "direct",
       provider: "filmizletv",
       streamUrl: stream.streamUrl,
       streamType: "m3u8",
@@ -5292,6 +5295,7 @@ export const __internal = {
   readFirePlayerImdbId,
   readOkRuHlsManifest,
   resolveKultfilmlerStream,
+  resolveFilmizletvStream,
   scoreDizipalResult,
   scoreHdFilmResult,
   scoreStrictDizipalTitle,

@@ -9,6 +9,10 @@ runtime **1.2.0**; update IDs and technical detail for each release are in
 - New source added: FilmizleTV. It is tried third, after HDFilm and Dizipal and before
   Dizibal, and often carries films and series with both English and Turkish audio. Streams
   play in the app's own native player as usual — the site's own player is never shown.
+- Fixed the first version of FilmizleTV, released earlier the same day: its videos never
+  started, and it kept other sources from playing titles they had. Titles it lists with
+  different punctuation ("Deathly Hallows - Part 1") are now found. All eight Harry Potter
+  films are available from it with English and Turkish audio.
 - Subtitles that lost part of a line: the likely cause is fixed. The subtitle text sat in a
   box sized to its own widest line; on some screens Android draws that line a little wider
   than it measured it, the last word wraps, and the bottom line falls outside the box. The

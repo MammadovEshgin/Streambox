@@ -112,7 +112,7 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
 
 | Date | Commit | Update group | Summary |
 |------|--------|--------------|---------|
-| 2027-01-02 (2) | `390f9cd` | `2bc82e11-31ad-4421-8382-861363a53b57` | FilmizleTV (filmizletv.to) added as tier 3, after HDFilm and Dizipal, before Dizibal. On-device chain: `/arama` search (English `orj` + Turkish `ad` + year per card, `rankFilmizletvResults`) → film/episode page (`csrf` meta + `bx([{i,s}])` parts) → `POST /px` (i, s, CSRF, XHR; session cookie on the native jar; 403/404 = site "no", not an outage) → embed url → the embed's inline `bePlayer()` CryptoJS blob → `video_location` m3u8 + `strSubtitles`. The blob is OpenSSL-salted AES-256-CBC keyed off a passphrase, decrypted in pure TS (`opensslAes.ts`: MD5 + EVP_BytesToKey over the shared `aesCbc.ts`). Undecodable embed host or trailer-only page falls through to Dizibal; per-embed-host breaker (`FilmizleTV embed <host>`). `provider_configs` row `filmizletv` at priority 2 (migration `20270102120000`). Verified end-to-end from Baku (Inception, Dune: Part Two, The Twin S1E6); not proven on a phone |
+| 2027-01-02 (2) | `390f9cd` | `2bc82e11-31ad-4421-8382-861363a53b57` | FilmizleTV (filmizletv.to) added as tier 3, after HDFilm and Dizipal, before Dizibal. On-device chain: `/arama` search (English `orj` + Turkish `ad` + year per card, `rankFilmizletvResults`) → film/episode page (`csrf` meta + `bx([{i,s}])` parts) → `POST /px` (i, s, CSRF, XHR; session cookie on the native jar; 403/404 = site "no", not an outage) → embed url → the embed's inline `bePlayer()` CryptoJS blob → `video_location` m3u8 + `strSubtitles`. The blob is OpenSSL-salted AES-256-CBC keyed off a passphrase, decrypted in pure TS (`opensslAes.ts`: MD5 + EVP_BytesToKey over the shared `aesCbc.ts`). Undecodable embed host or trailer-only page falls through to Dizibal; per-embed-host breaker (`FilmizleTV embed <host>`). `provider_configs` row `filmizletv` at priority 2 (migration `20270102120000`). **Broken: its streams never played, see the next release** |
 | 2027-01-02 | `5612f5e` | `e1b72bda-d371-498d-923f-50fdd63d69d9` | Subtitle overlay text stretches across the overlay instead of a box shrink-wrapped to its widest line (a cue's last line could fall outside a box measured one line short; not reproduced on a device); `subtitleTextAt` shows every running cue; parser keeps digits-only dialogue lines and a first cue directly under `WEBVTT`; Dizipal not playing since 12-28 (its player wants a proof-of-work ticket, `no_ticket`; not solved, the owner's decision): the first `no_ticket` opens the `DIZIPAL_PLAYER` breaker; Dizipal floor 2169 → 2171 |
 | 2026-12-26 | `0e31e95` | `e5fa2a41-a9af-48bc-b3b6-5707e8c69cdb` | Dizibal moved `.org` → `dizibal.icu` on 12-24 with no redirect (522 on the old address, no Dizibal play for two days): fallback `.icu`, a row still naming `.org` is read as it (`STALE_PROVIDER_BASE_URLS`), search answer's new shape read (`alt`, numeric `year`, `anime` list); Kült Filmler session warmed 5s after the app shell mounts and its challenge gets 30s, was 20 (median 10.5s on phones against a 10s tier limit: first Watch missed, second played); a settled outage reopens on one unanswered request and does not start a second pass; `hdReads` `page:web:trailer`; Dizipal floor 2168 → 2169 |
 | 2026-12-24 | `0057436` | `9a628e77-e604-4cd0-854d-83d6485636ec` | HDFilm moved `.nl` → `.is` (~12-18): a page off the session's origin is never ready (the blank page after the refused redirect was), `onSiteMoved` follows the move and records it, fallback `.is`; Dizipal's player-config gets 9s and is not re-rendered when unanswered (`dp:miss/12012` for titles it has), and its tier is not waited for while its last answer took longer than the 2.5s grace; `hdReads` names source-button steps with nothing to use; Dizipal floor 2165 → 2168 |
@@ -247,10 +247,18 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   the player `setparams`, whose `video_location` is the HLS master and `strSubtitles` the
   WebVTT tracks (paths relative to the embed origin). An embed host whose page has no
   `bePlayer(...)` is one this resolver does not decode, and the title falls through to Dizibal.
-  Each embed host has its own breaker (`FilmizleTV embed <host>`), like Dizipal's. Verified
-  2027-01-02 by resolving Inception, Dune: Part Two (movies) and The Twin S1E6 (series) end to
-  end to a playing vidmixi m3u8 from Baku, and by a unit test that decrypts a captured embed.
-  Not yet proven on a phone.
+  Each embed host has its own breaker (`FilmizleTV embed <host>`), like Dizipal's.
+  **The first release (`390f9cd`) never played and took plays from other tiers**: it returned
+  `source: "filmizletv"`, which `PlayerScreen` does not know (native streams are `direct` or
+  `dizipal_direct`), so a hit outranked Dizibal and Kült Filmler and then loaded nothing. A new
+  provider returns `source: "direct"` and names itself in `provider`. That release also searched
+  only the exact title; the site matches its listing literally ("Deathly Hallows - Part 1", not
+  ": Part 1"), so the bare names of `generateSearchQueries` are swept now. `/arama` allows 30
+  requests a minute and then answers 429, which ends the sweep. Verified by running
+  `resolveFilmizletvStream` from Baku and reading master, video and audio playlists and a segment
+  of each: the eight Harry Potter films (Turkish + English audio), Inception, Dune: Part Two,
+  Spider-Man: No Way Home. (The first release's "Dune: Part Two" check had opened the Part Three
+  page.) Resolving is proven on a phone by telemetry (`fz:hit`); playback there is not yet.
 - **Dizipal's player wants a ticket (2027-01-02, open).** Dizipal's last plays were on
   2026-12-28 (49 on 12-27, 2 on 12-28, none since); search and pages still answer. On
   dizipal2171 the watch page now loads `altcha-gate.js`, `pcfg-init.js` and

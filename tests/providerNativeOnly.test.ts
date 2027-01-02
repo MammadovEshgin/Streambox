@@ -87,7 +87,7 @@ test("the stand-in for a failed HDFilm stream also asks Dizipal under the Turkis
   // Turkish title; the stand-in did not, so it found nothing (2026-11-01).
   const start = source.indexOf("export async function resolveNativeAlternativeToHdFilm");
   const alternative = source.slice(start, source.indexOf("\n}\n", start));
-  assert.match(alternative, /resolveDizipalStream\(request, fetchTurkishAlternativeTitle\(request\)\)/);
+  assert.match(alternative, /const turkishTitle = fetchTurkishAlternativeTitle\(request\);[\s\S]*resolveDizipalStream\(request, turkishTitle\)/);
   const inner = source.slice(
     source.indexOf("async function resolveWebPlayerUrlInner"),
     source.indexOf("export async function resolveNativeAlternativeToHdFilm")

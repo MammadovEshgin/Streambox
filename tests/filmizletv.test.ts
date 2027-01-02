@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import axios from "axios";
 
-import { __internal, type WebPlayerRequest } from "../src/services/WebPlayerService";
+import { __internal, isNativeResult, type WebPlayerRequest } from "../src/services/WebPlayerService";
 import { evpBytesToKey, md5 } from "../src/services/opensslAes";
 
 // WebPlayerService.debugLog reads the Metro-injected __DEV__ global.
@@ -167,4 +168,71 @@ test("extractFilmizletvParts parses the bx(JSON.parse(...)) source list", () => 
 
 test("extractFilmizletvParts returns [] for a trailer-only page with no bx(...)", () => {
   assert.deepEqual(extractFilmizletvParts("<div class='tv-player'><iframe src='youtube'></iframe></div>"), []);
+});
+
+// ─── The whole tier, against a fake site ────────────────────────────
+
+const PARTS_PAGE =
+  '<meta name="csrf-token" content="TOKEN">' +
+  `<div x-data="bx(JSON.parse('[{\\u0022i\\u0022:1,\\u0022s\\u0022:\\u0022sig\\u0022}]'))">`;
+
+/** Searches match the listing literally, the way the live site's do. */
+async function resolveAgainstFakeSite(request: WebPlayerRequest, searchStatus = 200) {
+  __internal.resetProviderSilence();
+  const original = { get: axios.get, post: axios.post };
+  const listings: Array<[string, string, string]> = [
+    ["harry-potter-7-izle", "Harry Potter and the Deathly Hallows - Part 1", "2010"],
+    ["harry-potter-8-full-izle", "Harry Potter and the Deathly Hallows - Part 2", "2011"],
+  ];
+  const searches: string[] = [];
+  const pages: string[] = [];
+  axios.get = (async (url: string, config?: { params?: { q: string } }) => {
+    const reply = (data: string) => ({ status: 200, data, headers: {}, config: { url } });
+    if (url.endsWith("/arama")) {
+      const q = config!.params!.q;
+      searches.push(q);
+      if (searchStatus !== 200) throw Object.assign(new Error("refused"), { response: { status: searchStatus, headers: {} } });
+      const hits = listings.filter(([, name]) => name.toLowerCase().includes(q.toLowerCase()));
+      return reply(hits.map(([slug, name, year]) => card("film", slug, "Türkçe Ad", name, year)).join(""));
+    }
+    if (url.includes("/embed/")) {
+      return reply(`bePlayer('${embedFixture.passphrase}', '${embedFixture.payload}')`);
+    }
+    pages.push(url);
+    return reply(PARTS_PAGE);
+  }) as typeof axios.get;
+  axios.post = (async () => ({ status: 200, data: { u: "https://vidmixi.com/embed/abc" } })) as unknown as typeof axios.post;
+  try {
+    const result = await __internal.resolveFilmizletvStream(request, Promise.resolve(null));
+    return { result, searches, pages };
+  } finally {
+    Object.assign(axios, original);
+    __internal.resetProviderSilence();
+  }
+}
+
+test("a FilmizleTV stream is one the player plays natively", async () => {
+  // It shipped as source "filmizletv", which PlayerScreen does not know: every
+  // hit beat the lower tiers and then never played (2027-01-02).
+  const { result } = await resolveAgainstFakeSite(req({ title: "Harry Potter and the Deathly Hallows - Part 2", year: "2011" }));
+  assert.ok(result);
+  assert.equal(isNativeResult(result), true);
+  assert.equal(result.source, "direct");
+  assert.equal(result.provider, "filmizletv");
+});
+
+test("a listing punctuated differently is still found, and the right part picked", async () => {
+  const { pages } = await resolveAgainstFakeSite(
+    req({ title: "Harry Potter and the Deathly Hallows: Part 1", year: "2010" })
+  );
+  assert.deepEqual(pages, ["https://filmizletv.to/film/harry-potter-7-izle"]);
+});
+
+test("a rate-limited search ends the sweep", async () => {
+  const { result, searches } = await resolveAgainstFakeSite(
+    req({ title: "Harry Potter and the Deathly Hallows: Part 1", year: "2010" }),
+    429
+  );
+  assert.equal(result, null);
+  assert.equal(searches.length, 1);
 });
