@@ -177,7 +177,7 @@ const PARTS_PAGE =
   `<div x-data="bx(JSON.parse('[{\\u0022i\\u0022:1,\\u0022s\\u0022:\\u0022sig\\u0022}]'))">`;
 
 /** Searches match the listing literally, the way the live site's do. */
-async function resolveAgainstFakeSite(request: WebPlayerRequest, searchStatus = 200) {
+async function resolveAgainstFakeSite(request: WebPlayerRequest, searchStatus = 200, master = "#EXTM3U") {
   __internal.resetProviderSilence();
   const original = { get: axios.get, post: axios.post };
   const listings: Array<[string, string, string]> = [
@@ -198,6 +198,7 @@ async function resolveAgainstFakeSite(request: WebPlayerRequest, searchStatus = 
     if (url.includes("/embed/")) {
       return reply(`bePlayer('${embedFixture.passphrase}', '${embedFixture.payload}')`);
     }
+    if (!url.startsWith("https://filmizletv.to/")) return reply(master);
     pages.push(url);
     return reply(PARTS_PAGE);
   }) as typeof axios.get;
@@ -235,4 +236,34 @@ test("a rate-limited search ends the sweep", async () => {
   );
   assert.equal(result, null);
   assert.equal(searches.length, 1);
+});
+
+// Dune: Part Two and Inception, 2027-01-02: the phone refused the playlist with
+// "NumberFormatException: For input string: \"2542739000\"".
+const OVERSIZED_MASTER = [
+  "#EXTM3U",
+  '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="tur",NAME="Türkçe",URI="/m3u/tur"',
+  '#EXT-X-STREAM-INF:BANDWIDTH=2542739000,RESOLUTION=1920x804,AUDIO="audio"',
+  "https://vidmixi.com/m3u/video",
+].join("\n");
+
+test("a master whose bandwidth overflows the player's int is repaired", async () => {
+  const { result } = await resolveAgainstFakeSite(
+    req({ title: "Harry Potter and the Deathly Hallows - Part 2", year: "2011" }),
+    200,
+    OVERSIZED_MASTER
+  );
+  const [prefix, payload, ...rest] = result!.streamUrl!.split(",");
+  assert.equal(prefix, "data:application/x-mpegURL;base64");
+  assert.equal(rest.length, 0);
+  assert.equal(isNativeResult(result!), true);
+  const played = Buffer.from(payload, "base64").toString("utf8");
+  assert.match(played, /BANDWIDTH=2542739,RESOLUTION=1920x804/);
+  assert.match(played, /NAME="Türkçe",URI="https:\/\/[^/"]+\/m3u\/tur"/);
+  assert.match(played, /\nhttps:\/\/vidmixi\.com\/m3u\/video$/);
+});
+
+test("a master the player can already read is left at its own address", () => {
+  const fine = OVERSIZED_MASTER.replace("2542739000", "4096000");
+  assert.equal(__internal.repairHlsMasterBandwidth(fine, "https://vidmixi.com/m3u/x"), null);
 });

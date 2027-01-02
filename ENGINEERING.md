@@ -259,7 +259,12 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   `resolveFilmizletvStream` from Baku and reading master, video and audio playlists and a segment
   of each: the eight Harry Potter films (Turkish + English audio), Inception, Dune: Part Two,
   Spider-Man: No Way Home. (The first release's "Dune: Part Two" check had opened the Part Three
-  page.) Resolving is proven on a phone by telemetry (`fz:hit`); playback there is not yet.
+  page.) The owner played Harry Potter from it on a phone the same day. Dune: Part Two and
+  Inception did not play: their masters declare `BANDWIDTH=2542739000` (1000x too large), over
+  ExoPlayer's 32-bit int, and it throws the playlist out (`NumberFormatException` in
+  `player_silent_retry.reason`). `playableFilmizletvStreamUrl` reads each master and, only when a
+  bandwidth overflows, hands the player a repaired copy as a base64 `data:` URI. Custom headers
+  are not sent for such a source; vidmixi and its segment hosts do not need them.
 - **Dizipal's player wants a ticket (2027-01-02, open).** Dizipal's last plays were on
   2026-12-28 (49 on 12-27, 2 on 12-28, none since); search and pages still answer. On
   dizipal2171 the watch page now loads `altcha-gate.js`, `pcfg-init.js` and

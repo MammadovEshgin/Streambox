@@ -13,6 +13,8 @@ runtime **1.2.0**; update IDs and technical detail for each release are in
   started, and it kept other sources from playing titles they had. Titles it lists with
   different punctuation ("Deathly Hallows - Part 1") are now found. All eight Harry Potter
   films are available from it with English and Turkish audio.
+- Fixed FilmizleTV films that opened but never started, such as Dune: Part Two and Inception:
+  their playlists carry an impossible bitrate that Android's player rejects.
 - Subtitles that lost part of a line: the likely cause is fixed. The subtitle text sat in a
   box sized to its own widest line; on some screens Android draws that line a little wider
   than it measured it, the last word wraps, and the bottom line falls outside the box. The

@@ -4490,6 +4490,55 @@ function readBePlayerStream(config: Record<string, any>, embedUrl: string): Film
   return { streamUrl, referer: `${embedOrigin}/`, subtitles };
 }
 
+/** ExoPlayer reads BANDWIDTH as a 32-bit int and throws the playlist out above this. */
+const MAX_HLS_BANDWIDTH = 2_147_483_647;
+
+/**
+ * A master playlist the player can parse, or null when it already is one.
+ * vidmixi writes some bandwidths a thousand times too large (2542739000 for
+ * 2.5 Mbps); all of them are scaled together so variants keep their order. Links
+ * become absolute because the copy no longer has an address to resolve against.
+ */
+function repairHlsMasterBandwidth(master: string, masterUrl: string): string | null {
+  const attribute = /(BANDWIDTH=)(\d+)/g;
+  const oversized = [...master.matchAll(attribute)].some((match) => Number(match[2]) > MAX_HLS_BANDWIDTH);
+  if (!oversized) return null;
+  const absolute = (href: string) => toAbsoluteUrl(masterUrl, href) ?? href;
+  return master
+    .split(/\r?\n/)
+    .map((line) => {
+      if (!line.startsWith("#")) return line.trim() ? absolute(line.trim()) : line;
+      return line
+        .replace(attribute, (_, name: string, value: string) => `${name}${Math.round(Number(value) / 1000)}`)
+        .replace(/URI="([^"]+)"/g, (_, href: string) => `URI="${absolute(href)}"`);
+    })
+    .join("\n");
+}
+
+/**
+ * The stream address to hand the player: the host's own, or, when its master
+ * needs repairing, the repaired copy as a data: URI. expo-video sends no custom
+ * headers for a non-http source; vidmixi's playlists and segments ask for none
+ * (checked 2027-01-02). Base64, since ExoPlayer splits a data: URI on commas.
+ */
+async function playableFilmizletvStreamUrl(stream: FilmizletvEmbedStream): Promise<string> {
+  try {
+    const response = await axios.get<string>(stream.streamUrl, {
+      timeout: STREAM_PREFLIGHT_TIMEOUT_MS,
+      responseType: "text",
+      headers: streamRequestHeaders(stream.referer),
+    });
+    const repaired = repairHlsMasterBandwidth(String(response.data ?? ""), stream.streamUrl);
+    if (!repaired) return stream.streamUrl;
+    const latin1 = encodeURIComponent(repaired).replace(/%([0-9A-F]{2})/g, (_, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+    return `data:application/x-mpegURL;base64,${btoa(latin1)}`;
+  } catch {
+    return stream.streamUrl;
+  }
+}
+
 /** Resolve one embed URL (vidmixi and same-engine hosts) to a native HLS stream. */
 async function resolveFilmizletvEmbed(embedUrl: string): Promise<FilmizletvEmbedStream | null> {
   let host: string;
@@ -4512,7 +4561,8 @@ async function resolveFilmizletvEmbed(embedUrl: string): Promise<FilmizletvEmbed
       debugLog(`[WebPlayer:filmizletv] embed ${host}: no decodable bePlayer config`);
       return null;
     }
-    return readBePlayerStream(config, embedUrl);
+    const stream = readBePlayerStream(config, embedUrl);
+    return stream && { ...stream, streamUrl: await playableFilmizletvStreamUrl(stream) };
   } catch (error: any) {
     debugLog(`[WebPlayer:filmizletv] embed ${host} failed: ${error?.response?.status ?? error?.code ?? "?"}`);
     return null;
@@ -5289,6 +5339,7 @@ export const __internal = {
   extractFilmizletvParts,
   decryptBePlayerConfig,
   readBePlayerStream,
+  repairHlsMasterBandwidth,
   rankKultfilmlerResults,
   readKultfilmlerEpisodeUrl,
   readKultfilmlerSources,
