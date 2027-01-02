@@ -93,8 +93,8 @@ const HARDCODED_FALLBACK: ProviderConfigMap = {
     // (the site came back from its 11-21 outage eleven numbers on). 2026-11-27: 2161 → 2162.
     // 2026-12-04: 2162 → 2164 (through 2163). 2026-12-07: 2164 → 2165. 2026-12-18: 2165 → 2168.
     // 2026-12-24: 2168 → 2169.
-    baseUrl: "https://dizipal2169.com",
-    referer: "https://dizipal2169.com/",
+    baseUrl: "https://dizipal2171.com",
+    referer: "https://dizipal2171.com/",
   },
   dizibal: {
     // dizibal.icu since 2026-12-24 (.com until 2026-09, then .org). The move

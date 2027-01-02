@@ -68,6 +68,7 @@ import { loadAudioPreference, saveAudioPreference } from "../services/audioPrefe
 import {
   normalizeSubtitleUrl,
   parseSubtitleDocument,
+  subtitleTextAt,
   type ParsedSubtitleCue
 } from "../utils/subtitles";
 import { HlsWebPlayer, type HlsWebPlayerEvent } from "./player/HlsWebPlayer";
@@ -302,17 +303,17 @@ const styles = StyleSheet.create({
     left: 18,
     right: 18,
     bottom: 28,
-    zIndex: 95,
-    alignItems: "center"
+    zIndex: 95
   },
-  subtitleOverlayBubble: {
-    maxWidth: "92%",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: "transparent"
-  },
+  // The text fills the overlay's width and centres inside it. It used to sit in
+  // a box sized to its own widest line: where Android draws that line a pixel
+  // wider than it measured it (the density rounds, or the system font is bold
+  // or replaced), its last word wraps, and the cue's last line falls outside a
+  // box that was measured one line short. A full-width box has room to spare.
   subtitleOverlayText: {
+    alignSelf: "stretch",
+    paddingHorizontal: 32,
+    paddingVertical: 8,
     color: "#FFFFFF",
     fontSize: 16,
     lineHeight: 22,
@@ -1926,8 +1927,7 @@ export function PlayerScreen({ route, navigation }: PlayerScreenProps) {
         return;
       }
 
-      const cue = externalSubtitleCues.find((item) => currentTime >= item.start && currentTime <= item.end);
-      setActiveSubtitleText(cue?.text ?? null);
+      setActiveSubtitleText(subtitleTextAt(externalSubtitleCues, currentTime));
     };
 
     syncSubtitle(videoPlayer.currentTime ?? 0);
@@ -2385,9 +2385,7 @@ export function PlayerScreen({ route, navigation }: PlayerScreenProps) {
         )}
         {!isLoading && activeSubtitleText && (
           <View pointerEvents="none" style={styles.subtitleOverlay}>
-            <View style={styles.subtitleOverlayBubble}>
-              <Text style={styles.subtitleOverlayText}>{activeSubtitleText}</Text>
-            </View>
+            <Text style={styles.subtitleOverlayText}>{activeSubtitleText}</Text>
           </View>
         )}
         <ContinueWatchingModal

@@ -42,6 +42,7 @@ provider answered on every play. Run the queries in `docs/live-ops.md`
 | `page:web:nobutton` in `hdReads` | A page with no source button and no trailer: HDFilm's page changed | "HDFilm" below; capture a page in a browser |
 | `kf:miss/10000` then a play on the next try | Kült Filmler's challenge was still running at the tier's 10s | Expected on a cold start within seconds of launch; the session is warmed at launch since 2026-12-26 |
 | `hdfilm_session` `ready` with an empty `title`, or `moved` rows | HDFilm's address redirects to a new one | The app follows it (`onSiteMoved`); ask the owner to update the `hdfilm` row in `provider_configs`, there is no bot command for it |
+| No `dizipal` plays, `dp:miss` in a few ms, and the config POST answers `"error":"no_ticket"` | Dizipal's player wants the proof-of-work ticket its web page earns (since 2026-12-28) | "Dizipal finds the title but nothing plays" below: the owner's decision, not a fix to make unasked |
 | `dp:miss` at about 12000 with `passes: 1` | Dizipal's tier ran out its limit: its player answer is slower than the app waits | "Dizipal finds the title but nothing plays" below |
 | `kultfilmler_session` `challenge_timeout` / `blocked` | Cloudflare does not let that phone's WebView in | Nothing: per network. The session rests longer after each failure in a row (3 → 30 min) |
 | Long `durationMs` with `passes: 2` | A request got no answer in a first pass shorter than 10s, so the resolve ran again | Find the slow tier in `tiers` |
@@ -355,6 +356,29 @@ repeated when unanswered, and a lower tier's stream is not held for Dizipal
 while its last answer took longer than the 2.5s priority grace. To see the
 current delay, trace the chain with an axios interceptor around
 `resolveWebPlayerUrl` in a temp script and read the config POST's time.
+
+Closed to the app (2026-12-28, dizipal2171; still so on 2027-01-02): the config
+POST answers 403 `{"success":false,"error":"no_ticket"}` for every title while
+the site's own page plays in a browser. The page now does more before step 4.
+Recorded in the Playwright browser (`altcha-gate.js`, `pcfg-init.js`,
+`bracket-init.js`):
+
+- `GET /_al_challenge` → an ALTCHA proof-of-work challenge (`algorithm`,
+  `challenge`, `salt`, `signature`, `maxnumber`); the page finds the `n` with
+  `sha256(salt + n) === challenge` and posts it to `/_al_verify`, which answers
+  `{ success, ticket }` (also the `_al_ok` cookie, two hours);
+- the container carries `data-k="pk_…"` and the page render sets a `_pi_s`
+  cookie; `POST /_pi` with `k=…` answers `{ success, s }`, the 32-hex token
+  that step 4 takes as `cfg`;
+- `X-Altcha-Ticket: {ticket}` goes with `/_pi` and `/ajax-player-config`.
+
+The app does none of this. Solving that challenge from the app is passing the
+site's bot check: do not add it, or try it from a script, unless the owner has
+asked for exactly that. What the app does instead is stand the tier down on the
+first `no_ticket` (`isDizipalTicketRefusal` → `DIZIPAL_PLAYER` breaker), so
+the other tiers are not held for it. While this lasts, titles that had English
+audio only through Dizipal play Turkish-only or not at all; that is the report
+to expect ("no English audio on …").
 
 History, for orientation: the endpoint has been renamed before
 (`/ajax-player-config` ↔ `/ajax/player-config`, Sept 2026;

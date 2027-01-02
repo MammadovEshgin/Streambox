@@ -8,7 +8,8 @@ import {
   parseSubRip,
   parseSubtitleDocument,
   parseVttTimestamp,
-  parseWebVtt
+  parseWebVtt,
+  subtitleTextAt
 } from "../src/utils/subtitles";
 
 test("parseVttTimestamp accepts HH:MM:SS.mmm and MM:SS.mmm", () => {
@@ -120,4 +121,46 @@ test("normalizeSubtitleUrl returns the trimmed input if no base resolves", () =>
 test("normalizeSubtitleUrl returns empty string for blank input", () => {
   assert.equal(normalizeSubtitleUrl(""), "");
   assert.equal(normalizeSubtitleUrl("   "), "");
+});
+
+// 2027-01-02: "subtitles cut sometimes". The files themselves read whole (five
+// Dizibal files, every timing line a cue), so these are the ways the app could
+// still drop part of a line.
+test("decodeSubtitleText strips markup, not the words between a stray < and >", () => {
+  assert.equal(decodeSubtitleText("5 < 6 and 7 > 6"), "5 < 6 and 7 > 6");
+  assert.equal(decodeSubtitleText("<v Walter>Say my name.</v>"), "Say my name.");
+  assert.equal(decodeSubtitleText("<c.yellow>Jesse</c> <00:01:02.500>now"), "Jesse now");
+  assert.equal(decodeSubtitleText("{\\an8}KING'S CROSS"), "KING'S CROSS");
+  assert.equal(decodeSubtitleText("Tom &amp;amp; Jerry &amp;lt;3 it&apos;s"), "Tom &amp; Jerry &lt;3 it's");
+});
+
+test("a first cue written straight under the WEBVTT header is kept", () => {
+  const vtt = "WEBVTT\n00:01.000 --> 00:03.000\nFirst\n\n00:04.000 --> 00:06.000\nSecond\n\n00:07.000 --> 00:09.000\nThird";
+  assert.deepEqual(parseWebVtt(vtt).map((cue) => cue.text), ["First", "Second", "Third"]);
+});
+
+test("a line of digits inside a cue is dialogue, not the next cue's number", () => {
+  const vtt = ["WEBVTT", "1", "00:01.000 --> 00:03.000", "The year was", "1984", "and it rained.", "2", "00:04.000 --> 00:06.000", "Next"].join("\n");
+  const cues = parseWebVtt(vtt);
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].text, "The year was\n1984\nand it rained.");
+  assert.equal(cues[1].text, "Next");
+});
+
+test("subtitleTextAt shows every cue running at that moment", () => {
+  const cues = [
+    { start: 10, end: 14, text: "- Where are you going?" },
+    { start: 12, end: 13, text: "PLATFORM 9 3/4" },
+    { start: 14, end: 16, text: "- Home." },
+    { start: 20, end: 22, text: "Echo" },
+    { start: 21, end: 23, text: "Echo" }
+  ];
+  assert.equal(subtitleTextAt(cues, 9.9), null);
+  assert.equal(subtitleTextAt(cues, 11), "- Where are you going?");
+  assert.equal(subtitleTextAt(cues, 12.5), "- Where are you going?\nPLATFORM 9 3/4");
+  // A cue ends where the next begins: never both at the boundary.
+  assert.equal(subtitleTextAt(cues, 14), "- Home.");
+  assert.equal(subtitleTextAt(cues, 21.5), "Echo");
+  assert.equal(subtitleTextAt(cues, 16), null);
+  assert.equal(subtitleTextAt([], 5), null);
 });

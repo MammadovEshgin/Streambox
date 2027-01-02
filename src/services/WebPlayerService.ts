@@ -3289,6 +3289,8 @@ type DizipalEncryptedValue = { c?: unknown; iv?: unknown; k1?: unknown; k2?: unk
 
 type DizipalPlayerConfigResponse = {
   success?: boolean;
+  /** Why a refusal: `no_ticket` since 2026-12-28 (see `isDizipalTicketRefusal`). */
+  error?: string;
   config?: { v?: string; t?: string; p?: string };
   enc?: DizipalEncryptedValue;
 };
@@ -3619,6 +3621,19 @@ function isDizipalTooSlowToWaitFor(): boolean {
   );
 }
 
+/**
+ * Since 2026-12-28 (dizipal2171) the watch page earns a ticket before its
+ * player answers: it solves a proof-of-work challenge (`/_al_challenge` →
+ * `/_al_verify`), trades the page's `data-k` for the player token at `/_pi`,
+ * and sends the ticket with that and with the config POST. Without one the
+ * POST answers 403 `{"success":false,"error":"no_ticket"}`, for every title.
+ * The app has no ticket, so this is the player closed to it, not an answer
+ * about the title asked for: a second render would only hear it again.
+ */
+function isDizipalTicketRefusal(response: DizipalPlayerConfigResponse | null): boolean {
+  return response?.success !== true && response?.error === "no_ticket";
+}
+
 async function fetchDizipalStreamUrl(pageUrl: string): Promise<DizipalStreamResult | null> {
   try {
     const pageOrigin = new URL(pageUrl).origin;
@@ -3646,6 +3661,12 @@ async function fetchDizipalStreamUrl(pageUrl: string): Promise<DizipalStreamResu
         if (!configResp && providerSilence.get(DIZIPAL_PLAYER)?.originDown) return null;
         // No answer in 9s: a second render and wait would not fit the tier's limit.
         if (!configResp && posted.unanswered) return null;
+        // No ticket, no title: the tier stands down, and the tiers below it
+        // stop waiting out the priority grace for a Dizipal that cannot play.
+        if (isDizipalTicketRefusal(configResp)) {
+          noteProviderDown(DIZIPAL_PLAYER);
+          return null;
+        }
         if (beacon.refused && !configResp?.success) refusals += 1;
       }
       if (!configResp?.success) {

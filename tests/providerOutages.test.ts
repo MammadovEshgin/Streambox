@@ -258,6 +258,55 @@ test("Dizipal's player refusing its own beacon: two renders, then the tier is sk
   }
 });
 
+// 2026-12-28: on dizipal2171 the watch page solves a proof-of-work challenge and
+// sends the ticket it earns with the config POST. The app has none: the beacon is
+// accepted and the POST answers 403 {"success":false,"error":"no_ticket"} for every
+// title. Five days of plays each rendered the page twice to hear it, 1-4s a time,
+// with Dizibal's stream waiting out the priority grace behind it.
+test("Dizipal's player asking for a ticket the app has not got: one render, then the tier is skipped", async () => {
+  reset();
+  const originalGet = axios.get;
+  const originalPost = axios.post;
+  let renders = 0;
+  let searches = 0;
+  let configPosts = 0;
+  axios.get = (async (url: string) => {
+    if (url.includes("/film/dune")) {
+      renders += 1;
+      return { status: 200, headers: {}, data: DIZIPAL_PAGE };
+    }
+    if (url.endsWith("/ajax-search")) searches += 1;
+    throw notFound();
+  }) as typeof axios.get;
+  axios.post = (async (url: string) => {
+    if (url.endsWith("/_pb")) return { status: 200, headers: {}, data: { ok: true } };
+    configPosts += 1;
+    return { status: 403, headers: {}, data: { success: false, error: "no_ticket" } };
+  }) as typeof axios.post;
+  try {
+    assert.equal(await __internal.fetchDizipalStreamUrl("https://dizipal2171.com/film/dune"), null);
+    assert.equal(renders, 1, "a second render would only spend another cfg to hear it again");
+    assert.equal(configPosts, 1);
+    assert.equal(__internal.isProviderSkipped("Dizipal player"), true);
+    assert.equal(__internal.isSettledOutage("Dizipal player"), true);
+
+    // The whole tier stands down: no search, no render, no second pass.
+    const result = await resolveWebPlayerUrl({ mediaType: "movie", title: "Dune", year: "2021" });
+    assert.equal(result.source, "not_found");
+    assert.equal(renders, 1);
+    assert.equal(searches, 0);
+    assert.equal(result.trace?.passes, 1);
+
+    // Retry asks again.
+    forgetProviderBackoff();
+    assert.equal(__internal.isProviderSkipped("Dizipal player"), false);
+  } finally {
+    axios.get = originalGet;
+    axios.post = originalPost;
+    reset();
+  }
+});
+
 test("a config Dizipal rejects after accepting the beacon is that title's answer, not an outage", async () => {
   reset();
   const originalGet = axios.get;

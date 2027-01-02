@@ -220,6 +220,40 @@ Full release notes are in `CHANGELOG.md`; commit IDs are post-rewrite (see §7).
   records it as the observed base URL and reopens the session there (`hdfilm_session`
   `moved`, at most two moves per opening). Shipped fallback and the session's initial
   origin are `.is`.
+- **Dizipal's player wants a ticket (2027-01-02, open).** Dizipal's last plays were on
+  2026-12-28 (49 on 12-27, 2 on 12-28, none since); search and pages still answer. On
+  dizipal2171 the watch page now loads `altcha-gate.js`, `pcfg-init.js` and
+  `bracket-init.js`: it solves a proof-of-work challenge (`GET /_al_challenge`, SHA-256
+  over `salt + n` up to `maxnumber`, `POST /_al_verify` → `{ success, ticket }`, good for
+  two hours), sends the `/_pb` beacon, trades the container's new `data-k="pk_…"` for the
+  player token at `POST /_pi` (`{ success, s }`, on the `_pi_s` cookie the page render
+  set), and sends `X-Altcha-Ticket` with both `/_pi` and `/ajax-player-config`. The
+  doubled-slash page the app reads still carries a `data-cfg`, but the config POST answers
+  403 `{"success":false,"error":"no_ticket"}` for every title. **The app does not solve the
+  challenge**: that is passing the site's bot check, and it is the owner's decision, not a
+  routine fix (recorded here, not decided). Until then `isDizipalTicketRefusal` opens the
+  `DIZIPAL_PLAYER` breaker on the first `no_ticket` (one render, no second pass), so the
+  tiers below stop waiting out the priority grace: `dp:miss` in a few milliseconds on every
+  play but one per cooldown. Consequence seen by viewers: titles whose English audio came
+  from Dizipal play Turkish-only or not at all. The Harry Potter films: Dizibal has only
+  *Deathly Hallows 2*; HDFilm has all eight as "DUAL", but the dual audio is on its `.mobi`
+  ("Close") player, which turns the app away; the `/rplayer/` stream the app plays is the
+  single-audio one by `resolveHdFilmNativeFallback`'s own note (not re-measured today). Dizibal streams can carry both (`LANGUAGE="tr"` and `"en"` on
+  *Inception*), so "Dizibal is single-audio" is per title, not a rule. Floor 2169 → 2171.
+- **Subtitles losing a line (2027-01-02).** Reported on a tablet: "subtitles cut sometimes".
+  The files were not at fault: five Dizibal files gave one cue per timing line, no
+  overlapping cues, two lines at most, 43 characters at the longest. The overlay was: the
+  `Text` sat in a box shrink-wrapped to its widest line (`alignItems: "center"`,
+  `maxWidth: "92%"`). Where Android draws that line wider than Yoga measured it (pixel
+  rounding on a fractional density, a bold or replaced system font), the last word wraps and
+  the cue's last line falls outside a box measured one line short. The `Text` now stretches
+  across the overlay and centres its lines, so the measured width is never the line's own.
+  Not reproduced on a device; if it still happens, the next suspect is the fit button
+  (`contentFit="cover"` crops the picture, and with it subtitles burned into an ok.ru
+  stream). Also: `subtitleTextAt` shows every cue running at that moment, not the first; a
+  digits-only line ends a cue only when a timing line follows it; a first cue directly under
+  `WEBVTT` is kept; `decodeSubtitleText` strips tags and `{\an8}`-style overrides, not
+  whatever lies between a stray `<` and `>`.
 - **Dizibal moved to dizibal.icu (2026-12-26).** From 2026-12-24 about 16:00 UTC
   `dizibal.org` answered Cloudflare's 522 (origin down; it takes 19s, so the app saw its own
   5s timeout: `db:miss/50xx`), and no Dizibal play was recorded for two days, where it had

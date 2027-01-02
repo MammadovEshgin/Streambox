@@ -14,15 +14,21 @@ export type ParsedSubtitleCue = {
 };
 
 export function decodeSubtitleText(value: string): string {
-  return value
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'");
+  return (
+    value
+      .replace(/<br\s*\/?>/gi, "\n")
+      // Markup only: a tag (`<i>`, `</c.yellow>`, `<v Walter>`) or a karaoke
+      // timestamp. "<[^>]+>" also ate the words between a stray "<" and ">".
+      .replace(/<\/?[a-z][^<>]*>|<\d{1,2}:\d{2}[^<>]*>/gi, "")
+      // SubRip files converted from ASS keep its overrides: "{\an8}Sign text".
+      .replace(/\{\\[^}]*\}/g, "")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0*39;|&apos;/gi, "'")
+      .replace(/&amp;/gi, "&")
+  );
 }
 
 export function parseVttTimestamp(value: string): number | null {
@@ -78,9 +84,10 @@ export function parseWebVtt(content: string): ParsedSubtitleCue[] {
       .filter(Boolean);
 
     if (lines.length === 0) continue;
-    if (lines[0].toUpperCase().startsWith("WEBVTT")) continue;
     if (lines[0].startsWith("NOTE")) continue;
 
+    // A header block has no timing line and stops here; a first cue written
+    // straight under "WEBVTT", with no blank line between, is kept.
     const timeLineIndex = lines.findIndex((line) => line.includes("-->"));
     if (timeLineIndex === -1) continue;
 
@@ -132,11 +139,14 @@ export function parseWebVttLineByLine(normalized: string): ParsedSubtitleCue[] {
 
       if (start == null || end == null) continue;
 
-      // Collect text lines until next timestamp or empty line
+      // Collect text lines until the next cue or an empty line. A line of
+      // digits is the next cue's number only when a timing line follows it;
+      // otherwise it is dialogue ("1984"), which used to end the cue early.
       const textLines: string[] = [];
       while (i < lines.length) {
         const nextTrimmed = lines[i].trim();
-        if (!nextTrimmed || nextTrimmed.includes("-->") || /^\d+$/.test(nextTrimmed)) break;
+        if (!nextTrimmed || nextTrimmed.includes("-->")) break;
+        if (/^\d+$/.test(nextTrimmed) && (lines[i + 1] ?? "").includes("-->")) break;
         textLines.push(nextTrimmed);
         i++;
       }
@@ -191,6 +201,21 @@ export function parseSubtitleDocument(content: string): ParsedSubtitleCue[] {
   const vttCues = parseWebVtt(content);
   if (vttCues.length > 0) return vttCues;
   return parseSubRip(content);
+}
+
+/**
+ * The text on screen at `time`: every cue running then, in file order, one
+ * under the other. Two speakers, or a sign over a line of dialogue, are
+ * separate cues that overlap; showing only the first hid the second until the
+ * first ended. A cue ends where the next begins, so the end is exclusive.
+ */
+export function subtitleTextAt(cues: ParsedSubtitleCue[], time: number): string | null {
+  const running: string[] = [];
+  for (const cue of cues) {
+    if (time < cue.start || time >= cue.end) continue;
+    if (!running.includes(cue.text)) running.push(cue.text);
+  }
+  return running.length > 0 ? running.join("\n") : null;
 }
 
 /**

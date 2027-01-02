@@ -4,6 +4,24 @@ Notable user-facing changes to StreamBox, newest first. The app updates over the
 runtime **1.2.0**; update IDs and technical detail for each release are in
 [`ENGINEERING.md`](ENGINEERING.md).
 
+## 2027-01-02
+
+- Subtitles that lost part of a line: the likely cause is fixed. The subtitle text sat in a
+  box sized to its own widest line; on some screens Android draws that line a little wider
+  than it measured it, the last word wraps, and the bottom line falls outside the box. The
+  text now has the full width of the screen to sit in. The subtitle files themselves were
+  checked and read whole. Not yet confirmed on a tablet.
+- Two lines spoken at the same moment (or a sign over a line of dialogue) now both show; only
+  the first used to. A line made only of digits ("1984") no longer ends its subtitle early, and
+  leftover codes such as `{\an8}` are no longer shown.
+- Dizipal is not playing, and this update does not bring it back. Since 2026-12-28 its player
+  asks for a ticket that its own web page earns by solving a puzzle first, and it refuses the
+  app without one. This is why titles that had English audio through Dizipal (the Harry Potter
+  films among them) now play from a source with Turkish audio only, or not at all.
+- While Dizipal refuses the app, the app stops asking it after the first refusal, so a video
+  another source has ready is no longer held back waiting for Dizipal's "no".
+- Dizipal moved to dizipal2171, which the app now starts from.
+
 ## 2026-12-26
 
 - Dizibal plays again. On 2026-12-24 Dizibal moved to a new address (dizibal.icu) and its old
